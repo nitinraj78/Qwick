@@ -123,6 +123,42 @@ const growthSchema = z.object({
   }),
 });
 
+const adCreativeSchema = z.object({
+  headline: z.string(),
+  body: z.string(),
+  cta: z.string(),
+  landingPage: z.string(),
+  offer: z.string(),
+});
+
+const adSimulationSchema = z.object({
+  query: z.string(),
+  intent: z.string(),
+  aiAnswer: z.string(),
+  ad: adCreativeSchema,
+  scores: z.object({
+    relevance: z.number(),
+    contextMatch: z.number(),
+    headlineStrength: z.number(),
+    ctaStrength: z.number(),
+    landingPageAlignment: z.number(),
+    visibility: z.number(),
+  }),
+  verdict: z.string(),
+  missedOpportunities: z.array(z.string()),
+  competitorAds: z.array(
+    z.object({
+      competitor: z.string(),
+      headline: z.string(),
+      cta: z.string(),
+      whyItWins: z.string(),
+    }),
+  ),
+});
+
+const adsSchema = z.object({ simulations: z.array(adSimulationSchema) });
+
+
 async function structured<T>(
   model: ReturnType<ReturnType<typeof createLovableAiGatewayProvider>>,
   schema: z.ZodType<T>,
