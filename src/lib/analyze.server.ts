@@ -140,14 +140,21 @@ async function structured<T>(
   } catch (error) {
     if (NoObjectGeneratedError.isInstance(error)) {
       const text = error.text ?? "";
+      console.error("[zeroclick] schema miss, raw text:", text.slice(0, 3000));
       const match = text.match(/\{[\s\S]*\}/);
       if (match) {
-        const parsed = schema.safeParse(JSON.parse(match[0]));
-        if (parsed.success) return parsed.data;
+        try {
+          const parsed = schema.safeParse(JSON.parse(match[0]));
+          if (parsed.success) return parsed.data;
+          console.error("[zeroclick] parse issues:", JSON.stringify(parsed.error.issues).slice(0, 2000));
+        } catch (e) {
+          console.error("[zeroclick] json parse failed", e);
+        }
       }
     }
     throw error;
   }
+
 }
 
 const BASE_SYSTEM =
