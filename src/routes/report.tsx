@@ -1,16 +1,16 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
-import { useServerFn } from "@tanstack/react-start";
-import { useEffect, useState } from "react";
-import { analyzeWebsite } from "@/lib/analyze.functions";
+import { useState } from "react";
 import { AGENTS } from "@/lib/report-types";
 import { ReportView } from "@/components/report/ReportView";
+import { useStagedReport } from "@/components/report/useStagedReport";
+import { ShareBar } from "@/components/report/ShareBar";
 
-type ReportSearch = { url: string };
+type ReportSearch = { url: string; refresh: boolean };
 
 export const Route = createFileRoute("/report")({
   validateSearch: (search: Record<string, unknown>): ReportSearch => ({
     url: typeof search["url"] === "string" ? search["url"] : "",
+    refresh: search["refresh"] === true || search["refresh"] === "true",
   }),
   head: () => ({
     meta: [
@@ -25,17 +25,22 @@ export const Route = createFileRoute("/report")({
         property: "og:description",
         content: "How your business performs inside AI conversations, measured by ten agents.",
       },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
   component: ReportPage,
 });
 
-function AgentProgress() {
-  const [step, setStep] = useState(0);
-  useEffect(() => {
-    const t = setInterval(() => setStep((s) => Math.min(s + 1, AGENTS.length - 1)), 4200);
-    return () => clearInterval(t);
-  }, []);
+const PHASE_STEP: Record<string, number> = {
+  cache: 0,
+  business: 0,
+  probe: 1,
+  agents: 3,
+};
+
+function AgentProgress({ phase, status }: { phase: string; status: string }) {
+  const step = PHASE_STEP[phase] ?? 0;
 
   return (
     <div className="panel p-6 md:p-8">
@@ -65,26 +70,18 @@ function AgentProgress() {
           </li>
         ))}
       </ul>
-      <p className="mt-6 text-sm text-muted-foreground">
-        This takes 40–90 seconds. Real conversations are being simulated, not cached.
-      </p>
+      <p className="mt-6 text-sm text-muted-foreground">{status}</p>
     </div>
   );
 }
 
 function ReportPage() {
-  const { url } = Route.useSearch();
+  const { url, refresh } = Route.useSearch();
   const navigate = useNavigate();
   const [input, setInput] = useState(url);
-  const analyze = useServerFn(analyzeWebsite);
+  const state = useStagedReport(url, refresh);
 
-  const query = useQuery({
-    queryKey: ["report", url],
-    queryFn: () => analyze({ data: { url } }),
-    enabled: url.length > 2,
-    retry: false,
-    staleTime: Infinity,
-  });
+  const showReport = state.partial !== null;
 
   return (
     <main className="relative min-h-screen">
@@ -100,7 +97,8 @@ function ReportPage() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (input.trim()) navigate({ to: "/report", search: { url: input.trim() } });
+              if (input.trim())
+                navigate({ to: "/report", search: { url: input.trim(), refresh: false } });
             }}
             className="flex gap-2"
           >
@@ -128,24 +126,33 @@ function ReportPage() {
           <div className="panel p-8 text-muted-foreground">
             Add a website URL above to run the analysis.
           </div>
-        ) : query.isPending ? (
-          <AgentProgress />
-        ) : query.isError ? (
+        ) : state.phase === "error" ? (
           <div className="panel p-8">
             <h2 className="text-xl font-semibold text-destructive">Analysis failed</h2>
             <p className="mt-2 text-sm text-muted-foreground">
-              {(query.error as Error).message ||
-                "Something went wrong while running the agents."}
+              {state.error || "Something went wrong while running the agents."}
             </p>
             <button
-              onClick={() => query.refetch()}
+              onClick={state.rerun}
               className="mt-6 h-11 rounded-lg bg-primary px-6 font-display text-sm font-semibold text-primary-foreground"
             >
               Try again
             </button>
           </div>
+        ) : showReport ? (
+          <div className="space-y-6">
+            <ShareBar
+              slug={state.slug}
+              cached={state.cached}
+              generatedAt={state.partial?.generatedAt ?? null}
+              running={state.phase !== "done"}
+              status={state.status}
+              onRerun={state.rerun}
+            />
+            <ReportView report={state.partial!} />
+          </div>
         ) : (
-          <ReportView report={query.data} />
+          <AgentProgress phase={state.phase} status={state.status} />
         )}
       </div>
     </main>

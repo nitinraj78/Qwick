@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { simulateAdPlacement } from "@/lib/analyze.functions";
-import { adContextFromReport, type AdSimulation, type Report } from "@/lib/report-types";
+import { adContextFromReport, type AdSimulation, type PartialReport } from "@/lib/report-types";
 import { Meter, Panel } from "./primitives";
 
 function ScorePill({ value }: { value: number }) {
@@ -137,9 +137,9 @@ function SimulationBody({
   );
 }
 
-export function AdSimulator({ report }: { report: Report }) {
+export function AdSimulator({ report }: { report: PartialReport }) {
   const context = useMemo(() => adContextFromReport(report), [report]);
-  const [sims, setSims] = useState<AdSimulation[]>(report.adSimulations);
+  const [sims, setSims] = useState<AdSimulation[]>(report.adSimulations ?? []);
   const [active, setActive] = useState(0);
   const [query, setQuery] = useState("");
   const [optimized, setOptimized] = useState<Record<number, AdSimulation>>({});
