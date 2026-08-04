@@ -14,7 +14,39 @@ export type Database = {
   }
   public: {
     Tables: {
-      [_ in never]: never
+      reports: {
+        Row: {
+          company_name: string | null
+          created_at: string
+          id: string
+          normalized_url: string
+          report: Json
+          score: number | null
+          slug: string
+          url: string
+        }
+        Insert: {
+          company_name?: string | null
+          created_at?: string
+          id?: string
+          normalized_url: string
+          report: Json
+          score?: number | null
+          slug: string
+          url: string
+        }
+        Update: {
+          company_name?: string | null
+          created_at?: string
+          id?: string
+          normalized_url?: string
+          report?: Json
+          score?: number | null
+          slug?: string
+          url?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
