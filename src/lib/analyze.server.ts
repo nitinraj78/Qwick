@@ -210,22 +210,29 @@ const AD_INSTRUCTIONS = `For each simulation return:
 - competitorAds: 2 competitor ads that would compete for the same prompt — competitor name, their likely headline, their cta, and whyItWins in one sentence.`;
 
 
-export async function runAnalysis(rawUrl: string): Promise<Report> {
+function makeModel() {
   const apiKey = process.env["LOVABLE_API_KEY"];
   if (!apiKey) throw new Error("Missing LOVABLE_API_KEY");
-
-  const url = normalizeUrl(rawUrl);
-  const siteText = await fetchSiteText(url);
-
   const gateway = createLovableAiGatewayProvider(apiKey, undefined, {
     structuredOutputs: true,
   });
+  return gateway(MODEL);
+}
 
-  const model = gateway(MODEL);
-
-  const context = siteText
+function siteContext(url: string, siteText: string) {
+  return siteText
     ? `Website: ${url}\n\nExtracted website content:\n${siteText}`
     : `Website: ${url}\n\n(The page could not be fetched. Infer the business from the domain name and your knowledge, and be explicit where you are inferring.)`;
+}
+
+const probeQueriesSchema = z.object({ queries: z.array(z.string()) });
+
+/** Stage 1 — Agents 1 + 3, plus the probe queries used for live measurement. */
+export async function stageBusiness(rawUrl: string): Promise<StageBusiness> {
+  const url = normalizeUrl(rawUrl);
+  const siteText = await fetchSiteText(url);
+  const model = makeModel();
+  const context = siteContext(url, siteText);
 
   const a = await structured(
     model,
@@ -234,45 +241,172 @@ export async function runAnalysis(rawUrl: string): Promise<Report> {
     `${context}\n\nAgent 1 — Business Intelligence: extract company name, one-line tagline, industry, products, services, pricing signals, ICP, 3-4 buyer personas, value proposition, target countries, technologies detected or implied, and brand positioning.\n\nAgent 3 — Competitor Discovery: do NOT ask who the competitors are, discover 5 real named competitors that an AI assistant would actually recommend for this category. For each give the website domain, feature summary, pricing summary, an aiVisibility score 0-100 estimating how often an AI assistant names them, messaging angle and positioning.`,
   );
 
-  const adContextLine = `Company: ${a.business.companyName} — ${a.business.valueProposition}\nIndustry: ${a.business.industry}\nICP: ${a.business.icp}\nProducts: ${a.business.products.join(", ")}\nCompetitors: ${a.competitors.map((x) => x.name).join(", ")}\nLanding domain: ${url}`;
-
-  const [b, c, d] = await Promise.all([
-    structured(
-      model,
-      conversationSchema,
-      BASE_SYSTEM,
-      `${context}\n\nCompany: ${a.business.companyName} — ${a.business.valueProposition}\nCompetitors: ${a.competitors.map((x) => x.name).join(", ")}\n\nAgent 2 — Conversation Intelligence: simulate the buying-intent questions real customers type into AI assistants for this category. Return 12 high-intent queries. For each: is this brand mentioned in a typical AI answer, its rank ("not mentioned", "#1", "#3", "occasionally"), which competitors get named instead, and WHY. Also return the overall mentionRate as a percentage number 0-100.\n\nAgent 4 — Customer Intent Intelligence: 6 intent clusters with a share percentage (summing to about 100) and 3 sample questions each.\n\nAgent 8 — Customer Journey: exactly 5 stages named Awareness, Research, Compare, Evaluate, Decision. For each say where customers discover the brand, where they drop off, where competitors win, and where ChatGPT Ads should appear.`,
-    ),
-    structured(
-      model,
-      growthSchema,
-      BASE_SYSTEM,
-      `${context}\n\nCompany: ${a.business.companyName} — ${a.business.valueProposition}\nIndustry: ${a.business.industry}\nICP: ${a.business.icp}\nCompetitors: ${a.competitors.map((x) => `${x.name} (AI visibility ${x.aiVisibility})`).join(", ")}\n\nAgent 5 — Zero Click Score: return total 0-100 plus five sub-metrics 0-100: aiVisibility, conversationCoverage, competitorShare, brandRecall, authority. Be realistic and unflattering where deserved.\n\nAgent 6 — Opportunity Engine: 8 concrete opportunities, not reports. type is one of "Missing Comparison Page", "Missing Landing Page", "Missing FAQ", "Missing Conversation", "Missing Proof". title is the exact asset to create (e.g. "Brand vs Competitor"). impact is an INTEGER from 1 to 5 only. rationale is one sentence.\n\nAgent 7 — AI Ads Readiness: can this company advertise inside AI conversations? Give a verdict sentence, 4 reasons, and 5 Context Hints in the ChatGPT Ads playbook format — a hint describing the conversation moment ("Founders trying to raise their first round"), the audience it targets, and strength as an INTEGER from 1 to 5 only.\n\nAgent 9 — ROI: estimate potentialSearchesPerMonth (AI conversations in this category), currentMentionRate percent, potentialReach percent, estimatedTrafficPerMonth, estimatedRevenueOpportunity as a formatted currency string in the company's home currency, and a one-line assumptions note.`,
-    ),
-    structured(
-      model,
-      adsSchema,
-      AD_SYSTEM,
-      `${adContextLine}\n\nAgent 10 — AI Ads Simulator: produce 4 simulations for 4 DIFFERENT high-intent customer prompts across the funnel (a problem prompt, a comparison prompt, a "best tool for X" prompt, and a pricing/decision prompt).\n\n${AD_INSTRUCTIONS}`,
-    ),
-  ]);
+  const q = await structured(
+    model,
+    probeQueriesSchema,
+    BASE_SYSTEM,
+    `Company: ${a.business.companyName} — ${a.business.valueProposition}\nIndustry: ${a.business.industry}\nICP: ${a.business.icp}\n\nWrite exactly 8 buying-intent questions a real customer would type into an AI assistant in this category. They must be neutral category questions — NEVER name this company, because we will send them to a live model to measure whether it names the company unprompted. Mix problem, comparison, "best tool for X", and pricing intent.`,
+  );
 
   return {
     url,
+    siteDigest: siteText.slice(0, 2500),
+    business: a.business,
+    competitors: a.competitors,
+    probeQueries: q.queries.slice(0, 8),
+  };
+}
+
+/**
+ * Stage 2 — real measurement, not model self-report. Each probe query is sent to
+ * the model as a plain customer question with zero brand context; the answer is
+ * then string-matched for the brand and each competitor.
+ */
+export async function stageProbe(input: {
+  url: string;
+  companyName: string;
+  competitors: string[];
+  queries: string[];
+}): Promise<StageProbe> {
+  const model = makeModel();
+  const domain = new URL(input.url).hostname.replace(/^www\./, "");
+  const brandTokens = [input.companyName, domain, domain.split(".")[0] ?? ""]
+    .map((t) => t.trim().toLowerCase())
+    .filter((t) => t.length > 2);
+
+  const probes = await Promise.all(
+    input.queries.map(async (query): Promise<LiveProbe> => {
+      let answer = "";
+      try {
+        const result = streamText({
+          model,
+          system:
+            "You are a helpful AI assistant answering a real user's question. Recommend specific, real, named products or companies as you normally would. Keep it under 130 words.",
+          prompt: query,
+        });
+        answer = await result.text;
+      } catch {
+        answer = "";
+      }
+      const lower = answer.toLowerCase();
+      const mentioned = brandTokens.some((t) => lower.includes(t));
+      const competitorsMentioned = input.competitors.filter((c) =>
+        lower.includes(c.toLowerCase()),
+      );
+      return {
+        query,
+        mentioned,
+        competitorsMentioned,
+        answerSnippet: answer.slice(0, 320),
+      };
+    }),
+  );
+
+  const answered = probes.filter((p) => p.answerSnippet.length > 0);
+  const measuredMentionRate =
+    answered.length === 0
+      ? 0
+      : Math.round((answered.filter((p) => p.mentioned).length / answered.length) * 100);
+
+  return { probes, measuredMentionRate, probeCount: answered.length };
+}
+
+function evidenceBlock(probe: StageProbe) {
+  const lines = probe.probes
+    .map(
+      (p) =>
+        `- "${p.query}" → brand ${p.mentioned ? "MENTIONED" : "NOT mentioned"}; named instead: ${
+          p.competitorsMentioned.join(", ") || "other/none"
+        }`,
+    )
+    .join("\n");
+  return `MEASURED EVIDENCE from ${probe.probeCount} live AI answers (ground truth — do not contradict it). Measured mention rate: ${probe.measuredMentionRate}%.\n${lines}`;
+}
+
+/** Stage 3 — Agents 2, 4, 8. */
+export async function stageConversations(input: StageDownstreamInput) {
+  const model = makeModel();
+  const b = await structured(
+    model,
+    conversationSchema,
+    BASE_SYSTEM,
+    `${siteContext(input.url, input.siteDigest)}\n\nCompany: ${input.companyName} — ${input.valueProposition}\nCompetitors: ${input.competitors.join(", ")}\n\n${evidenceBlock(input.probe)}\n\nAgent 2 — Conversation Intelligence: return 12 high-intent queries customers type into AI assistants. Include the measured queries above with their MEASURED outcome unchanged, then add more. For each: mentioned, rank ("not mentioned", "#1", "#3", "occasionally"), competitors named instead, and WHY. Set mentionRate to exactly ${input.probe.measuredMentionRate}.\n\nAgent 4 — Customer Intent Intelligence: 6 intent clusters with a share percentage (summing to about 100) and 3 sample questions each.\n\nAgent 8 — Customer Journey: exactly 5 stages named Awareness, Research, Compare, Evaluate, Decision. For each say where customers discover the brand, where they drop off, where competitors win, and where ChatGPT Ads should appear.`,
+  );
+  return { ...b, mentionRate: input.probe.measuredMentionRate };
+}
+
+/** Stage 4 — Agents 5, 6, 7, 9. */
+export async function stageGrowth(input: StageDownstreamInput) {
+  const model = makeModel();
+  return structured(
+    model,
+    growthSchema,
+    BASE_SYSTEM,
+    `${siteContext(input.url, input.siteDigest)}\n\nCompany: ${input.companyName} — ${input.valueProposition}\nIndustry: ${input.industry}\nICP: ${input.icp}\nCompetitors: ${input.competitors.join(", ")}\n\n${evidenceBlock(input.probe)}\n\nAgent 5 — Zero Click Score: return total 0-100 plus five sub-metrics 0-100: aiVisibility, conversationCoverage, competitorShare, brandRecall, authority. aiVisibility MUST be within 10 points of the measured mention rate of ${input.probe.measuredMentionRate}. Be realistic and unflattering where deserved.\n\nAgent 6 — Opportunity Engine: 8 concrete opportunities, not reports. type is one of "Missing Comparison Page", "Missing Landing Page", "Missing FAQ", "Missing Conversation", "Missing Proof". title is the exact asset to create (e.g. "Brand vs Competitor"). impact is an INTEGER from 1 to 5 only. rationale is one sentence and should cite a measured query where relevant.\n\nAgent 7 — AI Ads Readiness: can this company advertise inside AI conversations? Give a verdict sentence, 4 reasons, and 5 Context Hints in the ChatGPT Ads playbook format — a hint describing the conversation moment ("Founders trying to raise their first round"), the audience it targets, and strength as an INTEGER from 1 to 5 only.\n\nAgent 9 — ROI: set currentMentionRate to exactly ${input.probe.measuredMentionRate}. Estimate potentialSearchesPerMonth (AI conversations in this category), potentialReach percent, estimatedTrafficPerMonth, estimatedRevenueOpportunity as a formatted currency string in the company's home currency, and an assumptions note that states the traffic and conversion assumptions used.`,
+  );
+}
+
+/** Stage 5 — Agent 10. */
+export async function stageAds(input: StageDownstreamInput) {
+  const model = makeModel();
+  const adContextLine = `Company: ${input.companyName} — ${input.valueProposition}\nIndustry: ${input.industry}\nICP: ${input.icp}\nProducts: ${input.products.join(", ")}\nCompetitors: ${input.competitors.join(", ")}\nLanding domain: ${input.url}`;
+  const d = await structured(
+    model,
+    adsSchema,
+    AD_SYSTEM,
+    `${adContextLine}\n\nAgent 10 — AI Ads Simulator: produce 4 simulations for 4 DIFFERENT high-intent customer prompts across the funnel (a problem prompt, a comparison prompt, a "best tool for X" prompt, and a pricing/decision prompt).\n\n${AD_INSTRUCTIONS}`,
+  );
+  return d.simulations;
+}
+
+export function downstreamInput(a: StageBusiness, probe: StageProbe): StageDownstreamInput {
+  return {
+    url: a.url,
+    siteDigest: a.siteDigest,
+    companyName: a.business.companyName,
+    valueProposition: a.business.valueProposition,
+    industry: a.business.industry,
+    icp: a.business.icp,
+    products: a.business.products.slice(0, 8),
+    competitors: a.competitors.map((c) => c.name),
+    probe,
+  };
+}
+
+export async function runAnalysis(rawUrl: string): Promise<Report> {
+  const a = await stageBusiness(rawUrl);
+  const probe = await stageProbe({
+    url: a.url,
+    companyName: a.business.companyName,
+    competitors: a.competitors.map((c) => c.name),
+    queries: a.probeQueries,
+  });
+  const input = downstreamInput(a, probe);
+  const [b, c, adSimulations] = await Promise.all([
+    stageConversations(input),
+    stageGrowth(input),
+    stageAds(input),
+  ]);
+
+  return {
+    url: a.url,
     generatedAt: new Date().toISOString(),
     business: a.business,
     competitors: a.competitors,
     conversations: b.conversations,
-    mentionRate: b.mentionRate,
+    mentionRate: probe.measuredMentionRate,
+    probes: probe.probes,
+    probeCount: probe.probeCount,
     intentClusters: b.intentClusters,
     journey: b.journey,
     score: c.score,
     opportunities: c.opportunities,
     adsReadiness: c.adsReadiness,
     roi: c.roi,
-    adSimulations: d.simulations,
+    adSimulations,
   };
 }
+
 
 export async function simulateAd(input: {
   context: AdContext;
