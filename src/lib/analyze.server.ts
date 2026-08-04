@@ -196,6 +196,20 @@ async function structured<T>(
 const BASE_SYSTEM =
   "You are ZeroClick AI, a customer-intelligence engine that measures how a business performs inside AI assistant conversations (ChatGPT, Gemini, Perplexity) rather than Google search. You reason like an analyst: concrete, specific, no filler, no marketing fluff. Every field must be grounded in the supplied website content and your knowledge of the market. Never leave arrays empty.";
 
+const AD_SYSTEM =
+  "You are ZeroClick AI's AI-Ads Simulator. You write and grade sponsored placements that appear INSIDE AI assistant answers (ChatGPT Ads format): short, contextual, useful, never shouty. The question is the targeting signal — an ad only works if it is the natural next step of that exact conversation moment. You grade honestly and are willing to give low scores.";
+
+const AD_INSTRUCTIONS = `For each simulation return:
+- query: the exact customer prompt.
+- intent: the buying intent behind it in 4-8 words.
+- aiAnswer: how ChatGPT would realistically answer that prompt in 2-3 sentences, naming real competitors where it would.
+- ad: the sponsored placement for THIS brand — headline (max 60 chars, specific, no exclamation marks), body (max 150 chars, one concrete proof or number), cta (2-4 words, verb first), landingPage (the exact URL path on the brand's domain this should point to, e.g. https://domain.com/comparison), offer (the concrete hook, e.g. "Free score for your first deck").
+- scores: relevance, contextMatch, headlineStrength, ctaStrength, landingPageAlignment, visibility — each an INTEGER 0-100. Be strict: 90+ only for placements that are unmistakably the right answer to the prompt.
+- verdict: one honest sentence on whether this ad would earn the click in this conversation.
+- missedOpportunities: 3 specific things this ad or the landing page fails to do for this prompt.
+- competitorAds: 2 competitor ads that would compete for the same prompt — competitor name, their likely headline, their cta, and whyItWins in one sentence.`;
+
+
 export async function runAnalysis(rawUrl: string): Promise<Report> {
   const apiKey = process.env["LOVABLE_API_KEY"];
   if (!apiKey) throw new Error("Missing LOVABLE_API_KEY");
