@@ -130,6 +130,39 @@ export type AdContext = {
   competitors: string[];
 };
 
+export type LiveProbe = {
+  query: string;
+  mentioned: boolean;
+  competitorsMentioned: string[];
+  answerSnippet: string;
+};
+
+export type StageBusiness = {
+  url: string;
+  siteDigest: string;
+  business: BusinessIntel;
+  competitors: Competitor[];
+  probeQueries: string[];
+};
+
+export type StageProbe = {
+  probes: LiveProbe[];
+  measuredMentionRate: number;
+  probeCount: number;
+};
+
+export type StageDownstreamInput = {
+  url: string;
+  siteDigest: string;
+  companyName: string;
+  valueProposition: string;
+  industry: string;
+  icp: string;
+  products: string[];
+  competitors: string[];
+  probe: StageProbe;
+};
+
 export type Report = {
   url: string;
   generatedAt: string;
@@ -137,6 +170,8 @@ export type Report = {
   competitors: Competitor[];
   conversations: ConversationProbe[];
   mentionRate: number;
+  probes: LiveProbe[];
+  probeCount: number;
   intentClusters: IntentCluster[];
   score: ZeroClickScore;
   opportunities: Opportunity[];

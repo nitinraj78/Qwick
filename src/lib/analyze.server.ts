@@ -1,7 +1,15 @@
 import { streamText, Output, NoObjectGeneratedError } from "ai";
 import { z } from "zod";
 import { createLovableAiGatewayProvider } from "./ai-gateway.server";
-import type { AdContext, AdSimulation, Report } from "./report-types";
+import type {
+  AdContext,
+  AdSimulation,
+  LiveProbe,
+  Report,
+  StageBusiness,
+  StageDownstreamInput,
+  StageProbe,
+} from "./report-types";
 
 const MODEL = "google/gemini-3.6-flash";
 
