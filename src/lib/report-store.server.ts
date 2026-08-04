@@ -1,4 +1,5 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
+import type { Json } from "@/integrations/supabase/types";
 import type { Report } from "./report-types";
 
 const FRESH_FOR_MS = 7 * 24 * 60 * 60 * 1000;
@@ -35,7 +36,7 @@ export async function saveReport(report: Report): Promise<{ slug: string }> {
     normalized_url: normalizeUrlKey(report.url),
     company_name: report.business.companyName,
     score: Math.round(report.score.total),
-    report: report as unknown as Record<string, unknown>,
+    report: report as unknown as Json,
   });
   if (error) throw new Error(error.message);
   return { slug };
