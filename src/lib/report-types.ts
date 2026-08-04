@@ -181,7 +181,26 @@ export type Report = {
   adSimulations: AdSimulation[];
 };
 
-export function adContextFromReport(report: Report): AdContext {
+/** A report that is still being assembled stage by stage. */
+export type PartialReport = Pick<
+  Report,
+  "url" | "generatedAt" | "business" | "competitors" | "mentionRate" | "probes" | "probeCount"
+> &
+  Partial<
+    Pick<
+      Report,
+      | "conversations"
+      | "intentClusters"
+      | "journey"
+      | "score"
+      | "opportunities"
+      | "adsReadiness"
+      | "roi"
+      | "adSimulations"
+    >
+  >;
+
+export function adContextFromReport(report: PartialReport): AdContext {
   return {
     url: report.url,
     companyName: report.business.companyName,
