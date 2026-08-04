@@ -85,6 +85,51 @@ export type RoiEstimate = {
   assumptions: string;
 };
 
+export type AdCreative = {
+  headline: string;
+  body: string;
+  cta: string;
+  landingPage: string;
+  offer: string;
+};
+
+export type AdScores = {
+  relevance: number;
+  contextMatch: number;
+  headlineStrength: number;
+  ctaStrength: number;
+  landingPageAlignment: number;
+  visibility: number;
+};
+
+export type CompetitorAd = {
+  competitor: string;
+  headline: string;
+  cta: string;
+  whyItWins: string;
+};
+
+export type AdSimulation = {
+  query: string;
+  intent: string;
+  aiAnswer: string;
+  ad: AdCreative;
+  scores: AdScores;
+  verdict: string;
+  missedOpportunities: string[];
+  competitorAds: CompetitorAd[];
+};
+
+export type AdContext = {
+  url: string;
+  companyName: string;
+  valueProposition: string;
+  industry: string;
+  icp: string;
+  products: string[];
+  competitors: string[];
+};
+
 export type Report = {
   url: string;
   generatedAt: string;
@@ -98,7 +143,20 @@ export type Report = {
   adsReadiness: AdsReadiness;
   journey: JourneyStage[];
   roi: RoiEstimate;
+  adSimulations: AdSimulation[];
 };
+
+export function adContextFromReport(report: Report): AdContext {
+  return {
+    url: report.url,
+    companyName: report.business.companyName,
+    valueProposition: report.business.valueProposition,
+    industry: report.business.industry,
+    icp: report.business.icp,
+    products: report.business.products.slice(0, 6),
+    competitors: report.competitors.map((c) => c.name).slice(0, 5),
+  };
+}
 
 export const AGENTS = [
   { id: 1, name: "Business Intelligence", desc: "Learning the business from the website" },
@@ -110,4 +168,6 @@ export const AGENTS = [
   { id: 7, name: "AI Ads Readiness", desc: "Building context hints for ChatGPT Ads" },
   { id: 8, name: "Customer Journey", desc: "Mapping conversations across the journey" },
   { id: 9, name: "ROI Engine", desc: "Sizing the zero-click revenue opportunity" },
+  { id: 10, name: "AI Ads Simulator", desc: "Previewing your sponsored ad inside AI answers" },
 ] as const;
+
