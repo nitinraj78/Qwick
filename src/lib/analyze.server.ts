@@ -167,7 +167,10 @@ export async function runAnalysis(rawUrl: string): Promise<Report> {
   const url = normalizeUrl(rawUrl);
   const siteText = await fetchSiteText(url);
 
-  const gateway = createLovableAiGatewayProvider(apiKey);
+  const gateway = createLovableAiGatewayProvider(apiKey, undefined, {
+    structuredOutputs: true,
+  });
+
   const model = gateway(MODEL);
 
   const context = siteText
