@@ -1,4 +1,4 @@
-import type { Report } from "@/lib/report-types";
+import type { PartialReport } from "@/lib/report-types";
 import { Chip, Field, Meter, Panel, Stars } from "./primitives";
 import { AdSimulator } from "./AdSimulator";
 
@@ -42,7 +42,28 @@ function ScoreDial({ total }: { total: number }) {
   );
 }
 
-export function ReportView({ report }: { report: Report }) {
+function Pending({ agent, title }: { agent: string; title: string }) {
+  return (
+    <div className="panel p-6">
+      <div className="flex items-center gap-3">
+        <span className="label-mono text-primary">{agent}</span>
+        <span className="font-display text-base font-semibold text-muted-foreground">{title}</span>
+        <span className="label-mono ml-auto animate-pulse text-accent">running…</span>
+      </div>
+      <div className="mt-5 space-y-2">
+        {[0, 1, 2].map((i) => (
+          <div
+            key={i}
+            className="h-3 animate-pulse rounded bg-secondary"
+            style={{ width: `${90 - i * 22}%` }}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function ReportView({ report }: { report: PartialReport }) {
   const { business: b } = report;
 
   return (
@@ -58,6 +79,12 @@ export function ReportView({ report }: { report: Report }) {
       </div>
 
       {/* Score + ROI */}
+      {!report.score || !report.roi ? (
+        <div className="grid gap-6 lg:grid-cols-[1.1fr_1fr]">
+          <Pending agent="Agent 5" title="Zero Click Score" />
+          <Pending agent="Agent 9" title="ROI Engine" />
+        </div>
+      ) : (
       <div className="grid gap-6 lg:grid-cols-[1.1fr_1fr]">
         <Panel agent="Agent 5" title="Zero Click Score" subtitle="Your signature visibility metric">
           <div className="flex flex-col items-center gap-8 sm:flex-row">
@@ -101,6 +128,42 @@ export function ReportView({ report }: { report: Report }) {
           </div>
         </Panel>
       </div>
+      )}
+
+      {/* Live probe evidence */}
+      <Panel
+        agent="Evidence"
+        title="Live AI probes"
+        subtitle={`${report.probeCount} neutral category questions were sent to a live model with no brand context. Every score below is anchored to what it actually said.`}
+      >
+        <div className="grid gap-3 md:grid-cols-2">
+          {report.probes.map((p) => (
+            <div key={p.query} className="rounded-lg border border-border bg-surface-2 p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="font-medium">“{p.query}”</div>
+                <span
+                  className={`label-mono shrink-0 rounded px-2 py-0.5 ${
+                    p.mentioned
+                      ? "bg-primary/15 text-primary"
+                      : "bg-destructive/15 text-destructive"
+                  }`}
+                >
+                  {p.mentioned ? "mentioned" : "absent"}
+                </span>
+              </div>
+              <p className="mt-2 text-sm text-muted-foreground">{p.answerSnippet}</p>
+              {p.competitorsMentioned.length > 0 ? (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <span className="label-mono">Named instead</span>
+                  {p.competitorsMentioned.map((c) => (
+                    <Chip key={c}>{c}</Chip>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      </Panel>
 
       {/* Agent 1 */}
       <Panel
@@ -185,6 +248,9 @@ export function ReportView({ report }: { report: Report }) {
       </Panel>
 
       {/* Agent 2 */}
+      {!report.conversations ? (
+        <Pending agent="Agent 2" title="Conversation Intelligence" />
+      ) : (
       <Panel
         agent="Agent 2"
         title="Conversation Intelligence"
@@ -223,6 +289,7 @@ export function ReportView({ report }: { report: Report }) {
           </table>
         </div>
       </Panel>
+      )}
 
       {/* Agent 3 */}
       <Panel
@@ -264,6 +331,9 @@ export function ReportView({ report }: { report: Report }) {
       </Panel>
 
       {/* Agent 4 */}
+      {!report.intentClusters ? (
+        <Pending agent="Agent 4" title="Customer Intent Intelligence" />
+      ) : (
       <Panel
         agent="Agent 4"
         title="Customer Intent Intelligence"
@@ -288,8 +358,12 @@ export function ReportView({ report }: { report: Report }) {
           ))}
         </div>
       </Panel>
+      )}
 
       {/* Agent 6 */}
+      {!report.opportunities ? (
+        <Pending agent="Agent 6" title="Opportunity Engine" />
+      ) : (
       <Panel
         agent="Agent 6"
         title="Opportunity Engine"
@@ -311,8 +385,12 @@ export function ReportView({ report }: { report: Report }) {
           ))}
         </div>
       </Panel>
+      )}
 
       {/* Agent 7 */}
+      {!report.adsReadiness ? (
+        <Pending agent="Agent 7" title="AI Ads Readiness" />
+      ) : (
       <Panel
         agent="Agent 7"
         title="AI Ads Readiness"
@@ -350,11 +428,19 @@ export function ReportView({ report }: { report: Report }) {
           </div>
         </div>
       </Panel>
+      )}
 
       {/* Agent 10 */}
-      <AdSimulator report={report} />
+      {!report.adSimulations ? (
+        <Pending agent="Agent 10" title="AI Ads Simulator" />
+      ) : (
+        <AdSimulator key={report.adSimulations.length} report={report} />
+      )}
 
       {/* Agent 8 */}
+      {!report.journey ? (
+        <Pending agent="Agent 8" title="Customer Journey" />
+      ) : (
       <Panel
         agent="Agent 8"
         title="Customer Journey"
@@ -391,6 +477,7 @@ export function ReportView({ report }: { report: Report }) {
           </div>
         </div>
       </Panel>
+      )}
     </div>
   );
 }
