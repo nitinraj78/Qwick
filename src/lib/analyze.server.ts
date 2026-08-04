@@ -277,8 +277,8 @@ export async function runAnalysis(rawUrl: string): Promise<Report> {
 export async function simulateAd(input: {
   context: AdContext;
   query: string;
-  optimize?: boolean;
-  previousAd?: { headline: string; body: string; cta: string } | null;
+  optimize?: boolean | undefined;
+  previousAd?: { headline: string; body: string; cta: string } | null | undefined;
 }): Promise<AdSimulation> {
   const apiKey = process.env["LOVABLE_API_KEY"];
   if (!apiKey) throw new Error("Missing LOVABLE_API_KEY");
