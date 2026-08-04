@@ -1,5 +1,6 @@
 import type { Report } from "@/lib/report-types";
 import { Chip, Field, Meter, Panel, Stars } from "./primitives";
+import { AdSimulator } from "./AdSimulator";
 
 const PIPELINE = [
   "Website",
@@ -12,6 +13,7 @@ const PIPELINE = [
   "AI Ads Readiness",
   "Opportunities",
   "ROI",
+  "AI Ads Simulator",
 ];
 
 function ScoreDial({ total }: { total: number }) {
@@ -341,6 +343,9 @@ export function ReportView({ report }: { report: Report }) {
           </div>
         </div>
       </Panel>
+
+      {/* Agent 10 */}
+      <AdSimulator report={report} />
 
       {/* Agent 8 */}
       <Panel
