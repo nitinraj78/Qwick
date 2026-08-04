@@ -1,0 +1,206 @@
+import { streamText, Output, NoObjectGeneratedError } from "ai";
+import { z } from "zod";
+import { createLovableAiGatewayProvider } from "./ai-gateway.server";
+import type { Report } from "./report-types";
+
+const MODEL = "google/gemini-3.6-flash";
+
+function normalizeUrl(raw: string) {
+  const trimmed = raw.trim();
+  const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  return new URL(withProtocol).toString();
+}
+
+async function fetchSiteText(url: string) {
+  try {
+    const res = await fetch(url, {
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; ZeroClickAI/1.0)" },
+      signal: AbortSignal.timeout(20000),
+    });
+    const html = await res.text();
+    const text = html
+      .replace(/<script[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style[\s\S]*?<\/style>/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&nbsp;/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    return text.slice(0, 14000);
+  } catch {
+    return "";
+  }
+}
+
+const businessSchema = z.object({
+  business: z.object({
+    companyName: z.string(),
+    tagline: z.string(),
+    industry: z.string(),
+    products: z.array(z.string()),
+    services: z.array(z.string()),
+    pricing: z.array(z.string()),
+    icp: z.string(),
+    personas: z.array(z.object({ name: z.string(), role: z.string(), pains: z.string() })),
+    valueProposition: z.string(),
+    countries: z.array(z.string()),
+    technologies: z.array(z.string()),
+    brandPositioning: z.string(),
+  }),
+  competitors: z.array(
+    z.object({
+      name: z.string(),
+      url: z.string(),
+      features: z.string(),
+      pricing: z.string(),
+      aiVisibility: z.number(),
+      messaging: z.string(),
+      positioning: z.string(),
+    }),
+  ),
+});
+
+const conversationSchema = z.object({
+  mentionRate: z.number(),
+  conversations: z.array(
+    z.object({
+      query: z.string(),
+      mentioned: z.boolean(),
+      rank: z.string(),
+      competitorsMentioned: z.array(z.string()),
+      why: z.string(),
+    }),
+  ),
+  intentClusters: z.array(
+    z.object({
+      cluster: z.string(),
+      share: z.number(),
+      sampleQuestions: z.array(z.string()),
+    }),
+  ),
+  journey: z.array(
+    z.object({
+      stage: z.string(),
+      discovery: z.string(),
+      dropOff: z.string(),
+      competitorWin: z.string(),
+      adPlacement: z.string(),
+    }),
+  ),
+});
+
+const growthSchema = z.object({
+  score: z.object({
+    total: z.number(),
+    aiVisibility: z.number(),
+    conversationCoverage: z.number(),
+    competitorShare: z.number(),
+    brandRecall: z.number(),
+    authority: z.number(),
+  }),
+  opportunities: z.array(
+    z.object({
+      type: z.string(),
+      title: z.string(),
+      impact: z.number(),
+      rationale: z.string(),
+    }),
+  ),
+  adsReadiness: z.object({
+    ready: z.boolean(),
+    verdict: z.string(),
+    reasons: z.array(z.string()),
+    contextHints: z.array(
+      z.object({ hint: z.string(), audience: z.string(), strength: z.number() }),
+    ),
+  }),
+  roi: z.object({
+    potentialSearchesPerMonth: z.number(),
+    currentMentionRate: z.number(),
+    potentialReach: z.number(),
+    estimatedTrafficPerMonth: z.number(),
+    estimatedRevenueOpportunity: z.string(),
+    assumptions: z.string(),
+  }),
+});
+
+async function structured<T>(
+  model: ReturnType<ReturnType<typeof createLovableAiGatewayProvider>>,
+  schema: z.ZodType<T>,
+  system: string,
+  prompt: string,
+): Promise<T> {
+  try {
+    const result = streamText({
+      model,
+      system,
+      prompt,
+      output: Output.object({ schema }),
+    });
+    return await result.output;
+  } catch (error) {
+    if (NoObjectGeneratedError.isInstance(error)) {
+      const text = error.text ?? "";
+      const match = text.match(/\{[\s\S]*\}/);
+      if (match) {
+        const parsed = schema.safeParse(JSON.parse(match[0]));
+        if (parsed.success) return parsed.data;
+      }
+    }
+    throw error;
+  }
+}
+
+const BASE_SYSTEM =
+  "You are ZeroClick AI, a customer-intelligence engine that measures how a business performs inside AI assistant conversations (ChatGPT, Gemini, Perplexity) rather than Google search. You reason like an analyst: concrete, specific, no filler, no marketing fluff. Every field must be grounded in the supplied website content and your knowledge of the market. Never leave arrays empty.";
+
+export async function runAnalysis(rawUrl: string): Promise<Report> {
+  const apiKey = process.env["LOVABLE_API_KEY"];
+  if (!apiKey) throw new Error("Missing LOVABLE_API_KEY");
+
+  const url = normalizeUrl(rawUrl);
+  const siteText = await fetchSiteText(url);
+
+  const gateway = createLovableAiGatewayProvider(apiKey);
+  const model = gateway(MODEL);
+
+  const context = siteText
+    ? `Website: ${url}\n\nExtracted website content:\n${siteText}`
+    : `Website: ${url}\n\n(The page could not be fetched. Infer the business from the domain name and your knowledge, and be explicit where you are inferring.)`;
+
+  const a = await structured(
+    model,
+    businessSchema,
+    BASE_SYSTEM,
+    `${context}\n\nAgent 1 — Business Intelligence: extract company name, one-line tagline, industry, products, services, pricing signals, ICP, 3-4 buyer personas, value proposition, target countries, technologies detected or implied, and brand positioning.\n\nAgent 3 — Competitor Discovery: do NOT ask who the competitors are, discover 5 real named competitors that an AI assistant would actually recommend for this category. For each give the website domain, feature summary, pricing summary, an aiVisibility score 0-100 estimating how often an AI assistant names them, messaging angle and positioning.`,
+  );
+
+  const [b, c] = await Promise.all([
+    structured(
+      model,
+      conversationSchema,
+      BASE_SYSTEM,
+      `${context}\n\nCompany: ${a.business.companyName} — ${a.business.valueProposition}\nCompetitors: ${a.competitors.map((x) => x.name).join(", ")}\n\nAgent 2 — Conversation Intelligence: simulate the buying-intent questions real customers type into AI assistants for this category. Return 12 high-intent queries. For each: is this brand mentioned in a typical AI answer, its rank ("not mentioned", "#1", "#3", "occasionally"), which competitors get named instead, and WHY. Also return the overall mentionRate as a percentage number 0-100.\n\nAgent 4 — Customer Intent Intelligence: 6 intent clusters with a share percentage (summing to about 100) and 3 sample questions each.\n\nAgent 8 — Customer Journey: exactly 5 stages named Awareness, Research, Compare, Evaluate, Decision. For each say where customers discover the brand, where they drop off, where competitors win, and where ChatGPT Ads should appear.`,
+    ),
+    structured(
+      model,
+      growthSchema,
+      BASE_SYSTEM,
+      `${context}\n\nCompany: ${a.business.companyName} — ${a.business.valueProposition}\nIndustry: ${a.business.industry}\nICP: ${a.business.icp}\nCompetitors: ${a.competitors.map((x) => `${x.name} (AI visibility ${x.aiVisibility})`).join(", ")}\n\nAgent 5 — Zero Click Score: return total 0-100 plus five sub-metrics 0-100: aiVisibility, conversationCoverage, competitorShare, brandRecall, authority. Be realistic and unflattering where deserved.\n\nAgent 6 — Opportunity Engine: 8 concrete opportunities, not reports. type is one of "Missing Comparison Page", "Missing Landing Page", "Missing FAQ", "Missing Conversation", "Missing Proof". title is the exact asset to create (e.g. "Brand vs Competitor"). impact is 1-5. rationale is one sentence.\n\nAgent 7 — AI Ads Readiness: can this company advertise inside AI conversations? Give a verdict sentence, 4 reasons, and 5 Context Hints in the ChatGPT Ads playbook format — a hint describing the conversation moment ("Founders trying to raise their first round"), the audience it targets, and strength 1-5.\n\nAgent 9 — ROI: estimate potentialSearchesPerMonth (AI conversations in this category), currentMentionRate percent, potentialReach percent, estimatedTrafficPerMonth, estimatedRevenueOpportunity as a formatted currency string in the company's home currency, and a one-line assumptions note.`,
+    ),
+  ]);
+
+  return {
+    url,
+    generatedAt: new Date().toISOString(),
+    business: a.business,
+    competitors: a.competitors,
+    conversations: b.conversations,
+    mentionRate: b.mentionRate,
+    intentClusters: b.intentClusters,
+    journey: b.journey,
+    score: c.score,
+    opportunities: c.opportunities,
+    adsReadiness: c.adsReadiness,
+    roi: c.roi,
+  };
+}
