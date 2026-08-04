@@ -2,6 +2,13 @@ import type { Report } from "@/lib/report-types";
 import { Chip, Field, Meter, Panel, Stars } from "./primitives";
 import { AdSimulator } from "./AdSimulator";
 
+// Locale-independent grouping so SSR and client markup always match.
+function groupNumber(n: number) {
+  return Math.round(n)
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
 const PIPELINE = [
   "Website",
   "Business Intelligence",
@@ -70,13 +77,13 @@ export function ReportView({ report }: { report: Report }) {
             {[
               [
                 "Potential AI Searches",
-                `${report.roi.potentialSearchesPerMonth.toLocaleString()}/mo`,
+                `${groupNumber(report.roi.potentialSearchesPerMonth)}/mo`,
               ],
               ["Current AI Mentions", `${report.roi.currentMentionRate}%`],
               ["Potential Reach", `${report.roi.potentialReach}%`],
               [
                 "Estimated Traffic",
-                `+${report.roi.estimatedTrafficPerMonth.toLocaleString()}/mo`,
+                `+${groupNumber(report.roi.estimatedTrafficPerMonth)}/mo`,
               ],
             ].map(([k, v]) => (
               <div key={k} className="bg-surface p-4">
