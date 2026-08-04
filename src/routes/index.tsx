@@ -66,7 +66,7 @@ function Landing() {
         {/* Hero */}
         <section className="pt-14 text-center md:pt-24">
           <span className="label-mono rounded-full border border-border bg-surface px-3 py-1.5">
-            9 Agents · One URL
+            10 Agents · One URL
           </span>
           <h1 className="mx-auto mt-6 max-w-4xl text-4xl font-bold leading-[1.05] md:text-6xl">
             Most SEO tools tell you how you rank on Google.
@@ -108,7 +108,7 @@ function Landing() {
         {/* Agents */}
         <section className="mt-28">
           <div className="label-mono">What happens after clicking Analyze</div>
-          <h2 className="mt-3 text-3xl font-bold md:text-4xl">Nine agents run on one URL</h2>
+          <h2 className="mt-3 text-3xl font-bold md:text-4xl">Ten agents run on one URL</h2>
           <div className="mt-8 grid gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid-cols-2 lg:grid-cols-3">
             {AGENTS.map((a) => (
               <div key={a.id} className="bg-surface p-6 transition-colors hover:bg-surface-2">

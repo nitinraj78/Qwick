@@ -23,7 +23,7 @@ export const Route = createFileRoute("/report")({
       { property: "og:title", content: "AI Intelligence Report — ZeroClick AI" },
       {
         property: "og:description",
-        content: "How your business performs inside AI conversations, measured by nine agents.",
+        content: "How your business performs inside AI conversations, measured by ten agents.",
       },
     ],
   }),
@@ -40,7 +40,7 @@ function AgentProgress() {
   return (
     <div className="panel p-6 md:p-8">
       <div className="label-mono text-primary">Analysis running</div>
-      <h2 className="mt-2 text-2xl font-bold">Nine agents are reading the market</h2>
+      <h2 className="mt-2 text-2xl font-bold">Ten agents are reading the market</h2>
       <div className="scanline mt-6 h-1 w-full rounded-full bg-secondary">
         <div className="scanline-bar" />
       </div>

@@ -92,16 +92,19 @@ function SimulationBody({
           <div className="flex items-start justify-between gap-4">
             <div>
               <div className="label-mono">Ad scorecard</div>
-              <p className="mt-1.5 text-sm text-muted-foreground">{sim.verdict}</p>
+              <p className="mt-1.5 text-sm text-muted-foreground">{(optimized ?? sim).verdict}</p>
             </div>
             <ScorePill value={(optimized ?? sim).scores.visibility} />
           </div>
           <div className="mt-5 space-y-3.5">
-            <Meter label="Relevance" value={sim.scores.relevance} />
-            <Meter label="Context Match" value={sim.scores.contextMatch} />
-            <Meter label="Headline" value={sim.scores.headlineStrength} />
-            <Meter label="CTA" value={sim.scores.ctaStrength} />
-            <Meter label="Landing Page Alignment" value={sim.scores.landingPageAlignment} />
+            <Meter label="Relevance" value={(optimized ?? sim).scores.relevance} />
+            <Meter label="Context Match" value={(optimized ?? sim).scores.contextMatch} />
+            <Meter label="Headline" value={(optimized ?? sim).scores.headlineStrength} />
+            <Meter label="CTA" value={(optimized ?? sim).scores.ctaStrength} />
+            <Meter
+              label="Landing Page Alignment"
+              value={(optimized ?? sim).scores.landingPageAlignment}
+            />
           </div>
         </div>
 
