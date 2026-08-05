@@ -14,13 +14,13 @@ export const Route = createFileRoute("/report")({
   }),
   head: () => ({
     meta: [
-      { title: "AI Intelligence Report — ZeroClick AI" },
+      { title: "AI Intelligence Report — qwick.ai" },
       {
         name: "description",
         content:
           "Live AI customer intelligence report: business intelligence, competitor discovery, Zero Click Score, ads readiness and ROI for any website.",
       },
-      { property: "og:title", content: "AI Intelligence Report — ZeroClick AI" },
+      { property: "og:title", content: "AI Intelligence Report — qwick.ai" },
       {
         property: "og:description",
         content: "How your business performs inside AI conversations, measured by ten agents.",
@@ -90,9 +90,9 @@ function ReportPage() {
         <nav className="flex flex-wrap items-center justify-between gap-4 py-8">
           <Link to="/" className="flex items-center gap-2.5">
             <span className="grid size-8 place-items-center rounded-md bg-primary font-display text-sm font-bold text-primary-foreground">
-              0
+              Q
             </span>
-            <span className="font-display text-lg font-semibold">ZeroClick AI</span>
+            <span className="font-display text-lg font-semibold">qwick.ai</span>
           </Link>
           <form
             onSubmit={(e) => {

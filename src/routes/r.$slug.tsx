@@ -12,7 +12,7 @@ export const Route = createFileRoute("/r/$slug")({
     const name = loaderData?.report.business.companyName ?? "This business";
     const score = loaderData?.report.score.total ?? 0;
     const title = `${name} scores ${Math.round(score)}/100 inside AI conversations`;
-    const description = `ZeroClick AI report for ${name}: measured AI mention rate, competitor share, opportunities and sponsored-ad simulations inside AI assistant answers.`;
+    const description = `qwick.ai report for ${name}: measured AI mention rate, competitor share, opportunities and sponsored-ad simulations inside AI assistant answers.`;
     return {
       meta: [
         { title },
@@ -61,9 +61,9 @@ function Shell({ children }: { children: React.ReactNode }) {
         <nav className="flex flex-wrap items-center justify-between gap-4 py-8">
           <Link to="/" className="flex items-center gap-2.5">
             <span className="grid size-8 place-items-center rounded-md bg-primary font-display text-sm font-bold text-primary-foreground">
-              0
+              Q
             </span>
-            <span className="font-display text-lg font-semibold">ZeroClick AI</span>
+            <span className="font-display text-lg font-semibold">qwick.ai</span>
           </Link>
           <Link
             to="/"

@@ -5,7 +5,7 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
- * ZeroClick AI design system — terminal-grade dark surface,
+ * qwick.ai design system — terminal-grade dark surface,
  * electric lime signal color, amber warning, all tokens semantic.
  */
 
@@ -60,7 +60,8 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
 
-  --shadow-glow: 0 0 0 1px oklch(0.88 0.21 128 / 0.25), 0 18px 60px -20px oklch(0.88 0.21 128 / 0.35);
+  --shadow-glow:
+    0 0 0 1px oklch(0.88 0.21 128 / 0.25), 0 18px 60px -20px oklch(0.88 0.21 128 / 0.35);
   --shadow-panel: 0 24px 70px -35px oklch(0 0 0 / 0.9);
 }
 
@@ -143,11 +144,7 @@
 }
 
 @utility glow-orb {
-  background: radial-gradient(
-    closest-side,
-    oklch(0.88 0.21 128 / 0.22),
-    oklch(0.88 0.21 128 / 0)
-  );
+  background: radial-gradient(closest-side, oklch(0.88 0.21 128 / 0.22), oklch(0.88 0.21 128 / 0));
 }
 
 @utility label-mono {

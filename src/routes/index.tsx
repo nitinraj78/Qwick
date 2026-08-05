@@ -5,13 +5,13 @@ import { AGENTS } from "@/lib/report-types";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "ZeroClick AI — AI Customer Intelligence Platform" },
+      { title: "qwick.ai — Chatgpt Customer Intelligence Platform" },
       {
         name: "description",
         content:
-          "Paste one URL. ZeroClick AI reveals how your business performs inside AI conversations — visibility, competitors, intent, ads readiness and ROI.",
+          "Paste one URL. qwick.ai reveals how your business performs inside AI conversations — visibility, competitors, intent, ads readiness and ROI.",
       },
-      { property: "og:title", content: "ZeroClick AI — AI Customer Intelligence Platform" },
+      { property: "og:title", content: "qwick.ai — Chatgpt Customer Intelligence Platform" },
       {
         property: "og:description",
         content:
@@ -38,13 +38,13 @@ const VISION = [
 
 function Landing() {
   const navigate = useNavigate();
-  const [url, setUrl] = useState("https://raisepe.com");
+  const [url, setUrl] = useState("");
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const value = url.trim();
     if (!value) return;
-    navigate({ to: "/report", search: { url: value } });
+    navigate({ to: "/report", search: { url: value, refresh: false } });
   };
 
   return (
@@ -56,11 +56,11 @@ function Landing() {
         <nav className="flex items-center justify-between py-8">
           <div className="flex items-center gap-2.5">
             <span className="grid size-8 place-items-center rounded-md bg-primary font-display text-sm font-bold text-primary-foreground">
-              0
+              Q
             </span>
-            <span className="font-display text-lg font-semibold">ZeroClick AI</span>
+            <span className="font-display text-lg font-semibold">qwick.ai</span>
           </div>
-          <span className="label-mono hidden sm:block">Customer Intelligence Platform</span>
+          <span className="label-mono hidden sm:block">Chatgpt Customer Intelligence Platform</span>
         </nav>
 
         {/* Hero */}
@@ -68,25 +68,23 @@ function Landing() {
           <span className="label-mono rounded-full border border-border bg-surface px-3 py-1.5">
             10 Agents · One URL
           </span>
-          <h1 className="mx-auto mt-6 max-w-4xl text-4xl font-bold leading-[1.05] md:text-6xl">
-            Most SEO tools tell you how you rank on Google.
-            <span className="block text-primary">
-              We tell you how you perform inside AI conversations.
-            </span>
+          <h1 className="mx-auto mt-6 max-w-4xl text-4xl font-bold leading-[1.05] text-primary md:text-6xl">
+            We tell you how you perform inside AI conversations.
           </h1>
           <p className="mx-auto mt-6 max-w-2xl text-base text-muted-foreground md:text-lg">
-            Paste a website. ZeroClick AI learns the business, discovers the competitors, asks
-            hundreds of buyer questions to AI assistants, and tells you what to do to become the
-            recommended answer.
+            Paste a website. qwick.ai learns the business, discovers the competitors, asks hundreds
+            of buyer questions to AI assistants, and tells you what to do to become the recommended
+            answer.
           </p>
 
           <form onSubmit={submit} className="mx-auto mt-10 max-w-2xl">
             <div className="label-mono mb-2 text-left">Website URL</div>
             <div className="flex flex-col gap-3 sm:flex-row">
               <input
+                id="url-input"
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
-                placeholder="https://yourcompany.com"
+                placeholder="google.com"
                 aria-label="Website URL"
                 className="h-14 flex-1 rounded-xl border border-input bg-surface px-4 font-mono text-sm text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-primary focus:ring-2 focus:ring-ring"
               />
@@ -153,7 +151,7 @@ function Landing() {
             <div className="label-mono text-accent">Context Hints · ChatGPT Ads playbook</div>
             <p className="mt-4 text-lg leading-relaxed">
               The buyer&apos;s question — not their persona, not their cookie — is the targeting
-              signal. ZeroClick AI turns discovered intent into ready-to-run context hints.
+              signal. qwick.ai turns discovered intent into ready-to-run context hints.
             </p>
             <div className="mt-6 space-y-3">
               {[
@@ -203,7 +201,11 @@ function Landing() {
             Find out whether AI recommends you, your competitor, or nobody at all.
           </p>
           <button
-            onClick={() => navigate({ to: "/report", search: { url: url.trim() || "https://raisepe.com" } })}
+            onClick={() =>
+              url.trim()
+                ? navigate({ to: "/report", search: { url: url.trim(), refresh: false } })
+                : document.getElementById("url-input")?.focus()
+            }
             className="mt-8 h-14 rounded-xl bg-primary px-10 font-display text-base font-semibold text-primary-foreground transition-transform hover:-translate-y-0.5"
           >
             Run the analysis
@@ -211,7 +213,7 @@ function Landing() {
         </section>
 
         <footer className="mt-20 border-t border-border pt-8 text-sm text-muted-foreground">
-          ZeroClick AI · Customer Intelligence for the conversational web
+          qwick.ai · Customer Intelligence for the conversational web
         </footer>
       </div>
     </main>

@@ -23,7 +23,7 @@ function normalizeUrl(raw: string) {
 async function fetchSiteText(url: string) {
   try {
     const res = await fetch(url, {
-      headers: { "User-Agent": "Mozilla/5.0 (compatible; ZeroClickAI/1.0)" },
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; qwick.ai/1.0)" },
       signal: AbortSignal.timeout(20000),
     });
     const html = await res.text();
@@ -306,10 +306,10 @@ async function structuredOnce<T>(
 }
 
 const BASE_SYSTEM =
-  "You are ZeroClick AI, a customer-intelligence engine that measures how a business performs inside AI assistant conversations (ChatGPT, Gemini, Perplexity) rather than Google search. You reason like an analyst: concrete, specific, no filler, no marketing fluff. Every field must be grounded in the supplied website content and your knowledge of the market. Never leave arrays empty.";
+  "You are qwick.ai, a customer-intelligence engine that measures how a business performs inside AI assistant conversations (ChatGPT, Gemini, Perplexity) rather than Google search. You reason like an analyst: concrete, specific, no filler, no marketing fluff. Every field must be grounded in the supplied website content and your knowledge of the market. Never leave arrays empty.";
 
 const AD_SYSTEM =
-  "You are ZeroClick AI's AI-Ads Simulator. You write and grade sponsored placements that appear INSIDE AI assistant answers (ChatGPT Ads format): short, contextual, useful, never shouty. The question is the targeting signal — an ad only works if it is the natural next step of that exact conversation moment. You grade honestly and are willing to give low scores.";
+  "You are qwick.ai's AI-Ads Simulator. You write and grade sponsored placements that appear INSIDE AI assistant answers (ChatGPT Ads format): short, contextual, useful, never shouty. The question is the targeting signal — an ad only works if it is the natural next step of that exact conversation moment. You grade honestly and are willing to give low scores.";
 
 const AD_INSTRUCTIONS = `For each simulation return:
 - query: the exact customer prompt.
