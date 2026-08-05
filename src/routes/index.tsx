@@ -196,7 +196,7 @@ function Landing() {
           </ol>
         </section>
 
-        {/* CTA */}
+        {/* CTA -*/}
         <section className="mt-24 rounded-2xl border border-primary/30 bg-primary/10 p-10 text-center">
           <h2 className="text-3xl font-bold md:text-4xl">One URL → Complete AI Intelligence</h2>
           <p className="mx-auto mt-3 max-w-xl text-muted-foreground">
