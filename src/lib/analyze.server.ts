@@ -207,13 +207,25 @@ function describeError(error: unknown): string {
 
 /**
  * Every model call funnels through here. The free Gemini tier meters requests per
- * minute, so the two fan-outs in this pipeline (8 probes, then 3 stages) burst
- * straight past the quota and fail as a batch.
- * ponytail: global lock — swap for a token bucket if one report at a time is too slow.
+ * minute, and a full report is ~11 calls, so they need spacing as well as ordering:
+ * running them one at a time still empties a 10/min quota in half a minute.
+ * Tune MODEL_MIN_INTERVAL_MS to the quota of whichever key is in use — a paid key
+ * can set it to 0.
+ * ponytail: global queue, one call at a time — swap for a token bucket if a single
+ * report at a time is too slow.
  */
+const MIN_INTERVAL_MS = Number(process.env["MODEL_MIN_INTERVAL_MS"] ?? 6500);
 let queue: Promise<unknown> = Promise.resolve();
+let nextSlot = 0;
+
 function serialize<T>(run: () => Promise<T>): Promise<T> {
-  const next = queue.then(run, run);
+  const spaced = async () => {
+    const wait = nextSlot - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    nextSlot = Date.now() + MIN_INTERVAL_MS;
+    return run();
+  };
+  const next = queue.then(spaced, spaced);
   queue = next.catch(() => undefined);
   return next;
 }
