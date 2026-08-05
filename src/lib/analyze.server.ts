@@ -197,11 +197,15 @@ async function structured<T>(
   prompt: string,
 ): Promise<T> {
   let streamError: unknown;
+  let emptyOutputDetail: string | undefined;
   const result = streamText({
     model,
     system,
     prompt,
     output: Output.object({ schema }),
+    // These schemas are big; left to think freely the model can spend the whole
+    // response on reasoning and return no content at all.
+    providerOptions: { gemini: { reasoningEffort: "low" } },
     onError: ({ error }) => {
       streamError = error;
     },
@@ -217,11 +221,14 @@ async function structured<T>(
         result.text,
         result.usage,
       ]).then((s) => s.map((r) => (r.status === "fulfilled" ? r.value : r.reason)));
+      const u = usage as {
+        outputTokens?: number;
+        outputTokenDetails?: { reasoningTokens?: number };
+      };
+      emptyOutputDetail = `finish: ${String(finishReason)}, output tokens: ${u?.outputTokens ?? "?"}, reasoning tokens: ${u?.outputTokenDetails?.reasoningTokens ?? "?"}`;
       console.error(
-        "[zeroclick] empty output — finishReason:",
-        finishReason,
-        "usage:",
-        JSON.stringify(usage),
+        "[zeroclick] empty output —",
+        emptyOutputDetail,
         "text:",
         String(text).slice(0, 1000) || "(none)",
       );
@@ -243,7 +250,15 @@ async function structured<T>(
         }
       }
     }
-    throw providerError(streamError) ?? providerError(error) ?? error;
+    throw (
+      providerError(streamError) ??
+      providerError(error) ??
+      new Error(
+        emptyOutputDetail
+          ? `The analysis engine returned no usable output (${emptyOutputDetail}).`
+          : "The analysis could not be completed. Please try again.",
+      )
+    );
   }
 }
 
