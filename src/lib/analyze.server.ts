@@ -197,18 +197,35 @@ async function structured<T>(
   prompt: string,
 ): Promise<T> {
   let streamError: unknown;
+  const result = streamText({
+    model,
+    system,
+    prompt,
+    output: Output.object({ schema }),
+    onError: ({ error }) => {
+      streamError = error;
+    },
+  });
   try {
-    const result = streamText({
-      model,
-      system,
-      prompt,
-      output: Output.object({ schema }),
-      onError: ({ error }) => {
-        streamError = error;
-      },
-    });
     return await result.output;
   } catch (error) {
+    // A 200 that yields nothing looks identical to a transport failure from here, so
+    // record what the model actually said before deciding which one it was.
+    if (!streamError) {
+      const [finishReason, text, usage] = await Promise.allSettled([
+        result.finishReason,
+        result.text,
+        result.usage,
+      ]).then((s) => s.map((r) => (r.status === "fulfilled" ? r.value : r.reason)));
+      console.error(
+        "[zeroclick] empty output — finishReason:",
+        finishReason,
+        "usage:",
+        JSON.stringify(usage),
+        "text:",
+        String(text).slice(0, 1000) || "(none)",
+      );
+    }
     if (NoObjectGeneratedError.isInstance(error)) {
       const text = error.text ?? "";
       console.error("[zeroclick] schema miss, raw text:", text.slice(0, 3000));
