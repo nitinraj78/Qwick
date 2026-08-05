@@ -1,6 +1,6 @@
 import { streamText, Output, NoObjectGeneratedError } from "ai";
 import { z } from "zod";
-import { createLovableAiGatewayProvider } from "./ai-gateway.server";
+import { createGeminiProvider } from "./ai-gateway.server";
 import type {
   AdContext,
   AdSimulation,
@@ -11,7 +11,7 @@ import type {
   StageProbe,
 } from "./report-types";
 
-const MODEL = "google/gemini-3.6-flash";
+const MODEL = "gemini-2.5-flash";
 
 function normalizeUrl(raw: string) {
   const trimmed = raw.trim();
@@ -168,7 +168,7 @@ const adsSchema = z.object({ simulations: z.array(adSimulationSchema) });
 
 
 async function structured<T>(
-  model: ReturnType<ReturnType<typeof createLovableAiGatewayProvider>>,
+  model: ReturnType<ReturnType<typeof createGeminiProvider>>,
   schema: z.ZodType<T>,
   system: string,
   prompt: string,
@@ -219,12 +219,9 @@ const AD_INSTRUCTIONS = `For each simulation return:
 
 
 function makeModel() {
-  const apiKey = process.env["LOVABLE_API_KEY"];
-  if (!apiKey) throw new Error("Missing LOVABLE_API_KEY");
-  const gateway = createLovableAiGatewayProvider(apiKey, undefined, {
-    structuredOutputs: true,
-  });
-  return gateway(MODEL);
+  const apiKey = process.env["GEMINI_API_KEY"];
+  if (!apiKey) throw new Error("Missing GEMINI_API_KEY");
+  return createGeminiProvider(apiKey, { structuredOutputs: true })(MODEL);
 }
 
 function siteContext(url: string, siteText: string) {
@@ -422,13 +419,7 @@ export async function simulateAd(input: {
   optimize?: boolean | undefined;
   previousAd?: { headline: string; body: string; cta: string } | null | undefined;
 }): Promise<AdSimulation> {
-  const apiKey = process.env["LOVABLE_API_KEY"];
-  if (!apiKey) throw new Error("Missing LOVABLE_API_KEY");
-
-  const gateway = createLovableAiGatewayProvider(apiKey, undefined, {
-    structuredOutputs: true,
-  });
-  const model = gateway(MODEL);
+  const model = makeModel();
   const ctx = input.context;
 
   const contextLine = `Company: ${ctx.companyName} — ${ctx.valueProposition}\nIndustry: ${ctx.industry}\nICP: ${ctx.icp}\nProducts: ${ctx.products.join(", ")}\nCompetitors: ${ctx.competitors.join(", ")}\nLanding domain: ${ctx.url}`;
