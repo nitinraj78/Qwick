@@ -175,20 +175,59 @@ const scrub = (s: string) => s.replace(/gemini|google/gi, "model").replace(/\s+/
  * cause server-side and return a short tag describing it, so a failure is diagnosable
  * from the UI alone.
  */
+/** RetryError hides the real failure in lastError/errors, not in the cause chain. */
+function findApiError(error: unknown): APICallError | undefined {
+  const seen = new Set<unknown>();
+  const queue: unknown[] = [error];
+  while (queue.length) {
+    const e = queue.shift();
+    if (!e || typeof e !== "object" || seen.has(e)) continue;
+    seen.add(e);
+    if (APICallError.isInstance(e)) return e;
+    const wrapper = e as { cause?: unknown; lastError?: unknown; errors?: unknown };
+    queue.push(wrapper.cause, wrapper.lastError);
+    if (Array.isArray(wrapper.errors)) queue.push(...wrapper.errors);
+  }
+  return undefined;
+}
+
 function describeError(error: unknown): string {
-  for (let e: unknown = error; e instanceof Error; e = e.cause) {
-    if (APICallError.isInstance(e)) {
-      const body = (e.responseBody ?? e.message).replace(/\s+/g, " ");
-      console.error("[zeroclick] model request failed:", e.statusCode, body.slice(0, 600));
-      return e.statusCode === 429 ? "rate limited" : `upstream ${e.statusCode ?? "error"}`;
-    }
+  const api = findApiError(error);
+  if (api) {
+    const body = (api.responseBody ?? api.message).replace(/\s+/g, " ");
+    console.error("[zeroclick] model request failed:", api.statusCode, body.slice(0, 600));
+    return api.statusCode === 429
+      ? "rate limited by the analysis engine, try again in a minute"
+      : `upstream ${api.statusCode ?? "error"}`;
   }
   const e = error instanceof Error ? error : new Error(String(error));
   console.error("[zeroclick] stream error:", e.name, "|", e.message, "| cause:", e.cause);
   return scrub(`${e.name}: ${e.message}`).slice(0, 200);
 }
 
-async function structured<T>(
+/**
+ * Every model call funnels through here. The free Gemini tier meters requests per
+ * minute, so the two fan-outs in this pipeline (8 probes, then 3 stages) burst
+ * straight past the quota and fail as a batch.
+ * ponytail: global lock — swap for a token bucket if one report at a time is too slow.
+ */
+let queue: Promise<unknown> = Promise.resolve();
+function serialize<T>(run: () => Promise<T>): Promise<T> {
+  const next = queue.then(run, run);
+  queue = next.catch(() => undefined);
+  return next;
+}
+
+function structured<T>(
+  model: ReturnType<ReturnType<typeof createGeminiProvider>>,
+  schema: z.ZodType<T>,
+  system: string,
+  prompt: string,
+): Promise<T> {
+  return serialize(() => structuredOnce(model, schema, system, prompt));
+}
+
+async function structuredOnce<T>(
   model: ReturnType<ReturnType<typeof createGeminiProvider>>,
   schema: z.ZodType<T>,
   system: string,
@@ -335,14 +374,17 @@ export async function stageProbe(input: {
     input.queries.map(async (query): Promise<LiveProbe> => {
       let answer = "";
       try {
-        const result = streamText({
-          model,
-          system:
-            "You are a helpful AI assistant answering a real user's question. Recommend specific, real, named products or companies as you normally would. Keep it under 130 words.",
-          prompt: query,
+        answer = await serialize(async () => {
+          const result = streamText({
+            model,
+            system:
+              "You are a helpful AI assistant answering a real user's question. Recommend specific, real, named products or companies as you normally would. Keep it under 130 words.",
+            prompt: query,
+          });
+          return await result.text;
         });
-        answer = await result.text;
-      } catch {
+      } catch (error) {
+        console.error("[zeroclick] probe failed:", query, "—", describeError(error));
         answer = "";
       }
       const lower = answer.toLowerCase();
