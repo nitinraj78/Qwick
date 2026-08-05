@@ -1,4 +1,4 @@
-import { streamText, Output, NoObjectGeneratedError } from "ai";
+import { streamText, Output, NoObjectGeneratedError, APICallError } from "ai";
 import { z } from "zod";
 import { createGeminiProvider } from "./ai-gateway.server";
 import type {
@@ -166,6 +166,17 @@ const adSimulationSchema = z.object({
 
 const adsSchema = z.object({ simulations: z.array(adSimulationSchema) });
 
+/** The AI SDK reports upstream failures as "No output generated" — dig out the real HTTP error. */
+function providerError(error: unknown): Error | undefined {
+  for (let e: unknown = error; e instanceof Error; e = e.cause) {
+    if (APICallError.isInstance(e)) {
+      return new Error(
+        `Gemini ${e.statusCode ?? "request"} failed: ${(e.responseBody ?? e.message).replace(/\s+/g, " ").slice(0, 400)}`,
+      );
+    }
+  }
+  return undefined;
+}
 
 async function structured<T>(
   model: ReturnType<ReturnType<typeof createGeminiProvider>>,
@@ -173,12 +184,16 @@ async function structured<T>(
   system: string,
   prompt: string,
 ): Promise<T> {
+  let streamError: unknown;
   try {
     const result = streamText({
       model,
       system,
       prompt,
       output: Output.object({ schema }),
+      onError: ({ error }) => {
+        streamError = error;
+      },
     });
     return await result.output;
   } catch (error) {
@@ -190,15 +205,17 @@ async function structured<T>(
         try {
           const parsed = schema.safeParse(JSON.parse(match[0]));
           if (parsed.success) return parsed.data;
-          console.error("[zeroclick] parse issues:", JSON.stringify(parsed.error.issues).slice(0, 2000));
+          console.error(
+            "[zeroclick] parse issues:",
+            JSON.stringify(parsed.error.issues).slice(0, 2000),
+          );
         } catch (e) {
           console.error("[zeroclick] json parse failed", e);
         }
       }
     }
-    throw error;
+    throw providerError(streamError) ?? providerError(error) ?? error;
   }
-
 }
 
 const BASE_SYSTEM =
@@ -216,7 +233,6 @@ const AD_INSTRUCTIONS = `For each simulation return:
 - verdict: one honest sentence on whether this ad would earn the click in this conversation.
 - missedOpportunities: 3 specific things this ad or the landing page fails to do for this prompt.
 - competitorAds: 2 competitor ads that would compete for the same prompt — competitor name, their likely headline, their cta, and whyItWins in one sentence.`;
-
 
 function makeModel() {
   const apiKey = process.env["GEMINI_API_KEY"];
@@ -295,9 +311,7 @@ export async function stageProbe(input: {
       }
       const lower = answer.toLowerCase();
       const mentioned = brandTokens.some((t) => lower.includes(t));
-      const competitorsMentioned = input.competitors.filter((c) =>
-        lower.includes(c.toLowerCase()),
-      );
+      const competitorsMentioned = input.competitors.filter((c) => lower.includes(c.toLowerCase()));
       return {
         query,
         mentioned,
@@ -412,7 +426,6 @@ export async function runAnalysis(rawUrl: string): Promise<Report> {
   };
 }
 
-
 export async function simulateAd(input: {
   context: AdContext;
   query: string;
@@ -438,4 +451,3 @@ export async function simulateAd(input: {
 
   return result;
 }
-
