@@ -11,7 +11,8 @@ import type {
   StageProbe,
 } from "./report-types";
 
-const MODEL = "gemini-2.5-flash";
+// Floating alias — always the current Flash, so a retired version can't 404 us again.
+const MODEL = "gemini-flash-latest";
 
 function normalizeUrl(raw: string) {
   const trimmed = raw.trim();
@@ -166,12 +167,23 @@ const adSimulationSchema = z.object({
 
 const adsSchema = z.object({ simulations: z.array(adSimulationSchema) });
 
-/** The AI SDK reports upstream failures as "No output generated" — dig out the real HTTP error. */
+/**
+ * The AI SDK reports upstream failures as "No output generated". Dig out the real HTTP
+ * error and log it server-side; the returned message stays vendor-neutral because it is
+ * rendered in the UI.
+ */
 function providerError(error: unknown): Error | undefined {
   for (let e: unknown = error; e instanceof Error; e = e.cause) {
     if (APICallError.isInstance(e)) {
+      console.error(
+        "[zeroclick] model request failed:",
+        e.statusCode,
+        (e.responseBody ?? e.message).replace(/\s+/g, " ").slice(0, 400),
+      );
       return new Error(
-        `Gemini ${e.statusCode ?? "request"} failed: ${(e.responseBody ?? e.message).replace(/\s+/g, " ").slice(0, 400)}`,
+        e.statusCode === 429
+          ? "The analysis engine is rate limited right now. Try again in a minute."
+          : "The analysis engine could not be reached. Please try again.",
       );
     }
   }
