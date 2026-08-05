@@ -167,27 +167,25 @@ const adSimulationSchema = z.object({
 
 const adsSchema = z.object({ simulations: z.array(adSimulationSchema) });
 
+/** Keep the vendor out of anything rendered in the UI. */
+const scrub = (s: string) => s.replace(/gemini|google/gi, "model").replace(/\s+/g, " ");
+
 /**
- * The AI SDK reports upstream failures as "No output generated". Dig out the real HTTP
- * error and log it server-side; the returned message stays vendor-neutral because it is
- * rendered in the UI.
+ * The AI SDK reports every upstream failure as "No output generated". Log the full
+ * cause server-side and return a short tag describing it, so a failure is diagnosable
+ * from the UI alone.
  */
-function providerError(error: unknown): Error | undefined {
+function describeError(error: unknown): string {
   for (let e: unknown = error; e instanceof Error; e = e.cause) {
     if (APICallError.isInstance(e)) {
-      console.error(
-        "[zeroclick] model request failed:",
-        e.statusCode,
-        (e.responseBody ?? e.message).replace(/\s+/g, " ").slice(0, 400),
-      );
-      return new Error(
-        e.statusCode === 429
-          ? "The analysis engine is rate limited right now. Try again in a minute."
-          : "The analysis engine could not be reached. Please try again.",
-      );
+      const body = (e.responseBody ?? e.message).replace(/\s+/g, " ");
+      console.error("[zeroclick] model request failed:", e.statusCode, body.slice(0, 600));
+      return e.statusCode === 429 ? "rate limited" : `upstream ${e.statusCode ?? "error"}`;
     }
   }
-  return undefined;
+  const e = error instanceof Error ? error : new Error(String(error));
+  console.error("[zeroclick] stream error:", e.name, "|", e.message, "| cause:", e.cause);
+  return scrub(`${e.name}: ${e.message}`).slice(0, 200);
 }
 
 async function structured<T>(
@@ -197,7 +195,6 @@ async function structured<T>(
   prompt: string,
 ): Promise<T> {
   let streamError: unknown;
-  let emptyOutputDetail: string | undefined;
   const result = streamText({
     model,
     system,
@@ -214,8 +211,11 @@ async function structured<T>(
     return await result.output;
   } catch (error) {
     // A 200 that yields nothing looks identical to a transport failure from here, so
-    // record what the model actually said before deciding which one it was.
-    if (!streamError) {
+    // describe whichever it turned out to be.
+    let detail: string;
+    if (streamError) {
+      detail = describeError(streamError);
+    } else {
       const [finishReason, text, usage] = await Promise.allSettled([
         result.finishReason,
         result.text,
@@ -225,10 +225,10 @@ async function structured<T>(
         outputTokens?: number;
         outputTokenDetails?: { reasoningTokens?: number };
       };
-      emptyOutputDetail = `finish: ${String(finishReason)}, output tokens: ${u?.outputTokens ?? "?"}, reasoning tokens: ${u?.outputTokenDetails?.reasoningTokens ?? "?"}`;
+      detail = `finish: ${String(finishReason)}, output tokens: ${u?.outputTokens ?? "?"}, reasoning tokens: ${u?.outputTokenDetails?.reasoningTokens ?? "?"}`;
       console.error(
         "[zeroclick] empty output —",
-        emptyOutputDetail,
+        detail,
         "text:",
         String(text).slice(0, 1000) || "(none)",
       );
@@ -250,15 +250,7 @@ async function structured<T>(
         }
       }
     }
-    throw (
-      providerError(streamError) ??
-      providerError(error) ??
-      new Error(
-        emptyOutputDetail
-          ? `The analysis engine returned no usable output (${emptyOutputDetail}).`
-          : "The analysis could not be completed. Please try again.",
-      )
-    );
+    throw new Error(`Analysis failed — ${detail}`);
   }
 }
 
