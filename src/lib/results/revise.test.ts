@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { changesCsv, pendingChanges, reviseAdGroupCsv, whatCanBeProduced } from "./revise";
 import { diagnose } from "./diagnose";
+import { optimize } from "./optimize";
 import { importCsv } from "./import";
 import { parseCsvWithHeader } from "@/lib/export/csv";
 
@@ -188,5 +189,64 @@ describe("reviseAdGroupCsv", () => {
     const rev = reviseAdGroupCsv(FOR_EDIT, noEconomics);
     expect(rev.downloadable).toBe(false);
     expect(rev.problems.join(" ")).toMatch(/no bid change is proposed/i);
+  });
+});
+
+describe("the file the client uploads", () => {
+  const FUNNEL =
+    "ad_group_id,campaign_id,campaign_name,adgroup_name,max_bid,context_hints\r\n" +
+    'ag_1,cmpn_6a69472b9e3c8195bd10d58055f170d1,Campaign 1 Test,Awareness | Rough bumpy skin,4.00,"what causes bumps on arms"\r\n' +
+    'ag_2,cmpn_6a69472b9e3c8195bd10d58055f170d1,Campaign 1 Test,Research | How to treat KP,4.00,"how do i smooth rough arms"\r\n' +
+    'ag_3,cmpn_6a69472b9e3c8195bd10d58055f170d1,Campaign 1 Test,Compare | Mitt vs scrub,4.00,"exfoliating mitt vs scrub"\r\n' +
+    'ag_4,cmpn_6a69472b9e3c8195bd10d58055f170d1,Campaign 1 Test,Decision | Where to buy,4.00,"where can i buy a keratosis mitt"\r\n';
+
+  // The performance export is campaign-level, so it names no ad groups. The
+  // funnel comes from the Export for edit instead -- which is the point.
+  const planFor = () => optimize({ entities: [], economics: DERMASURI, version: 2 });
+
+  it("writes a different bid for every funnel stage", () => {
+    const rev = reviseAdGroupCsv(FUNNEL, reportFromRealExport(), planFor());
+    const rows = parseCsvWithHeader(rev.csv).records;
+    const bid = (i: number) => Number(rows[i]!["max_bid"]);
+    expect(bid(0)).toBeLessThan(bid(1)); // Awareness  < Research
+    expect(bid(1)).toBeLessThan(bid(2)); // Research   < Compare
+    expect(bid(2)).toBeLessThan(bid(3)); // Compare    < Decision
+  });
+
+  it("bids the buying-intent group three times the awareness group", () => {
+    const rev = reviseAdGroupCsv(FUNNEL, reportFromRealExport(), planFor());
+    const rows = parseCsvWithHeader(rev.csv).records;
+    expect(rows[0]!["max_bid"]).toBe("0.12");
+    expect(rows[3]!["max_bid"]).toBe("0.36");
+  });
+
+  it("explains each row's bid rather than just changing it", () => {
+    const rev = reviseAdGroupCsv(FUNNEL, reportFromRealExport(), planFor());
+    const awareness = rev.changed.find((c) => c.adGroupId === "ag_1")!;
+    expect(awareness.purpose).toBe("Awareness");
+    expect(awareness.reason).toMatch(/declared assumption/i);
+    expect(awareness.basis).toBe("break_even_stage_weighted");
+  });
+
+  it("flags rows whose new bid may stop them serving", () => {
+    const rev = reviseAdGroupCsv(FUNNEL, reportFromRealExport(), planFor());
+    expect(rev.changed.every((c) => c.delivery === "may_not_serve")).toBe(true);
+  });
+
+  it("still leaves every non-bid cell untouched", () => {
+    const rev = reviseAdGroupCsv(FUNNEL, reportFromRealExport(), planFor());
+    const before = parseCsvWithHeader(FUNNEL).records;
+    const after = parseCsvWithHeader(rev.csv).records;
+    for (let i = 0; i < before.length; i++) {
+      for (const col of ["ad_group_id", "campaign_id", "adgroup_name", "context_hints"]) {
+        expect(after[i]![col]).toBe(before[i]![col]);
+      }
+    }
+  });
+
+  it("falls back to the flat campaign bid when no economics are known", () => {
+    const rev = reviseAdGroupCsv(FUNNEL, reportFromRealExport());
+    expect(rev.changed.every((c) => c.after === "0.24")).toBe(true);
+    expect(rev.changed[0]!.basis).toBe("break_even_flat");
   });
 });

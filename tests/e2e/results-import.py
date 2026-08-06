@@ -52,9 +52,11 @@ REAL_CAMPAIGN = (
 
 FOR_EDIT = (
     "ad_group_id,campaign_id,campaign_name,adgroup_name,max_bid,context_hints\r\n"
-    'ag_1,cmpn_6a69472b9e3c8195bd10d58055f170d1,Campaign 1 Test,Awareness|KP on arms,4.00,'
+    'ag_1,cmpn_6a69472b9e3c8195bd10d58055f170d1,Campaign 1 Test,Awareness | KP on arms,4.00,'
     '"bumps on the back of my arms"\r\n'
-    'ag_2,cmpn_6a69472b9e3c8195bd10d58055f170d1,Campaign 1 Test,Decision|Where to buy,4.00,'
+    'ag_2,cmpn_6a69472b9e3c8195bd10d58055f170d1,Campaign 1 Test,Research | How to treat KP,4.00,'
+    '"how do i smooth rough arms"\r\n'
+    'ag_3,cmpn_6a69472b9e3c8195bd10d58055f170d1,Campaign 1 Test,Decision | Where to buy,4.00,'
     '"where can I buy a keratosis mitt"\r\n'
 )
 
@@ -154,8 +156,18 @@ def main():
                                  os.path.join(tempfile.mkdtemp(), "for-edit.csv")))
         page.wait_for_timeout(400)
         t = text(page)
-        check("shows a before/after diff", "4.00" in t and "0.24" in t)
-        check("offers the updated ad-group file", "download the updated ad-group file" in t)
+        check("shows a before/after diff", "4.00" in t)
+        check("offers a versioned upload file", "ad-groups-v1.csv" in t)
+        # The funnel actually reaches the file: awareness 0.12, research 0.18,
+        # buying intent 0.36 -- three different bids, not one flat number.
+        check("bids awareness lowest", "0.12" in t)
+        check("bids research in the middle", "0.18" in t)
+        check("bids buying intent highest", "0.36" in t)
+        check("labels the stage weighting an assumption", "declared assumption" in t)
+        check("proposes a budget split across the funnel",
+              "where the budget should sit" in t)
+        check("designs a one-variable experiment", "test one thing at a time" in t
+              and "stop rule" in t)
 
         check("no console errors", not errors, "; ".join(errors[:3]))
         browser.close()

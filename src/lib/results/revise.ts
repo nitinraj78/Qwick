@@ -23,6 +23,8 @@
 import { CRLF, parseCsvWithHeader, serializeCsv } from "@/lib/export/csv";
 import { AD_GROUP_CSV_HEADER } from "@/lib/export/adgroup-csv-adapter";
 import type { DiagnosisReport, ProposedField, Recommendation } from "./diagnose";
+import { bidForAdGroupRow, type OptimizationPlan } from "./optimize";
+import { decimalStringToMicros, microsToDecimalString } from "@/lib/platform/openai-ads-facts";
 
 export type PendingChange = ProposedField & {
   recommendationId: string;
@@ -152,6 +154,11 @@ export type RowDiff = {
   field: string;
   before: string;
   after: string;
+  /** Why this row got this value, and how strong the basis was. */
+  reason?: string;
+  purpose?: string | null;
+  basis?: string;
+  delivery?: string;
 };
 
 export type Revision = {
@@ -184,7 +191,11 @@ const EMPTY: Revision = {
  * cell by cell against the input, and any cell that changed without being an
  * approved change blocks the download.
  */
-export function reviseAdGroupCsv(forEditCsv: string, report: DiagnosisReport): Revision {
+export function reviseAdGroupCsv(
+  forEditCsv: string,
+  report: DiagnosisReport,
+  plan?: OptimizationPlan,
+): Revision {
   const problems: string[] = [];
   let parsed;
   try {
@@ -207,7 +218,8 @@ export function reviseAdGroupCsv(forEditCsv: string, report: DiagnosisReport): R
   const bidChanges = pendingChanges(report).filter(
     (c) => c.field === "ad_group.max_bid" && c.appliesIn === "ad_group_csv",
   );
-  if (bidChanges.length === 0) {
+  const planCanPrice = plan !== undefined && plan.breakEvenCpcMicros !== null;
+  if (bidChanges.length === 0 && !planCanPrice) {
     return {
       ...EMPTY,
       problems: ["No bid change is proposed, so there is nothing to rewrite in this file."],
@@ -223,25 +235,58 @@ export function reviseAdGroupCsv(forEditCsv: string, report: DiagnosisReport): R
     const adGroupId = record["ad_group_id"] ?? "";
     const campaignId = record["campaign_id"] ?? "";
 
-    // Widest applicable scope wins, and every scope here resolves to the same
-    // break-even number, so the order only affects which evidence is cited.
-    const hit = bidChanges.find(
-      (c) =>
-        (c.entityLevel === "ad_group" && c.entityId === adGroupId) ||
-        (c.entityLevel === "campaign" && c.entityId === campaignId) ||
-        c.entityId === "__all__",
-    );
-
     const bidIndex = expected.indexOf("max_bid");
     const before = row[bidIndex] ?? "";
-    if (hit && hit.proposed !== before) {
-      row[bidIndex] = hit.proposed;
+    const adGroupName = record["adgroup_name"] ?? "";
+
+    // The plan prices each row by its own funnel stage and its own current
+    // bid. It takes precedence over the flat campaign-wide change, which is
+    // the fallback for when no economics were supplied: one number for every
+    // group is the flat-bid mistake, and it is only acceptable as a last
+    // resort with its basis shown.
+    let after: string | null = null;
+    let detail: Partial<RowDiff> = {};
+
+    if (planCanPrice) {
+      const priced = bidForAdGroupRow({
+        adGroupId,
+        adGroupName,
+        currentBidMicros: before.trim() === "" ? null : decimalStringToMicros(before),
+        plan: plan!,
+      });
+      if (priced) {
+        after = microsToDecimalString(priced.proposedBidMicros);
+        detail = {
+          reason: priced.reason,
+          purpose: priced.purpose,
+          basis: priced.basis,
+          delivery: priced.delivery,
+        };
+      }
+    }
+
+    if (after === null) {
+      const hit = bidChanges.find(
+        (c) =>
+          (c.entityLevel === "ad_group" && c.entityId === adGroupId) ||
+          (c.entityLevel === "campaign" && c.entityId === campaignId) ||
+          c.entityId === "__all__",
+      );
+      if (hit) {
+        after = hit.proposed;
+        detail = { reason: hit.why, basis: "break_even_flat" };
+      }
+    }
+
+    if (after !== null && after !== before) {
+      row[bidIndex] = after;
       changed.push({
         adGroupId,
-        adGroupName: record["adgroup_name"] ?? "",
+        adGroupName,
         field: "max_bid",
         before,
-        after: hit.proposed,
+        after,
+        ...detail,
       });
     } else {
       unchangedRows++;

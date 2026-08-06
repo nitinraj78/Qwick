@@ -9,6 +9,7 @@ import {
   type Severity,
 } from "@/lib/results/diagnose";
 import { changesCsv, reviseAdGroupCsv, whatCanBeProduced } from "@/lib/results/revise";
+import { optimize } from "@/lib/results/optimize";
 import { microsToDecimalString } from "@/lib/platform/openai-ads-facts";
 import { Panel } from "./primitives";
 import type { Measured } from "@/lib/report/evidence-gate";
@@ -147,6 +148,8 @@ export function ResultsImport() {
   const [aov, setAov] = useState("");
   const [margin, setMargin] = useState("");
   const [cvr, setCvr] = useState("");
+  // Bumped on every export, so files and rollbacks stay orderable.
+  const [version, setVersion] = useState(1);
 
   const parsed = useMemo<ImportResult | null>(() => {
     if (!file) return null;
@@ -182,9 +185,22 @@ export function ResultsImport() {
     [report, parsed],
   );
 
+  const plan = useMemo(() => {
+    if (!report) return null;
+    const economics =
+      aov.trim() === "" || margin.trim() === "" || cvr.trim() === ""
+        ? undefined
+        : {
+            averageOrderValueMicros: Math.round(Number(aov) * M),
+            grossMarginBps: Math.round(Number(margin) * 100),
+            conversionRate: Number(cvr) / 100,
+          };
+    return optimize({ entities: report.entities, economics, version });
+  }, [report, aov, margin, cvr, version]);
+
   const revision = useMemo(
-    () => (report && forEdit ? reviseAdGroupCsv(forEdit.text, report) : null),
-    [report, forEdit],
+    () => (report && forEdit ? reviseAdGroupCsv(forEdit.text, report, plan ?? undefined) : null),
+    [report, forEdit, plan],
   );
 
   async function onPickForEdit(f: File | null | undefined) {
@@ -299,6 +315,122 @@ export function ResultsImport() {
               </div>
             </div>
 
+            {plan && plan.bids.length > 0 ? (
+              <div className="rounded-lg border border-border bg-surface-2 p-5">
+                <h3 className="font-display text-base font-semibold">
+                  What to bid, by where in the funnel it sits
+                </h3>
+                <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+                  One bid for every ad group is the flat-bid mistake. A shopper asking where to buy
+                  is worth more than one asking what the problem is, so each group is priced from
+                  the strongest evidence available to it — its own conversions first, its funnel
+                  stage second, a declared assumption last, and the tier is always shown.
+                </p>
+                <table className="mt-4 w-full text-left font-mono text-xs">
+                  <thead>
+                    <tr className="text-muted-foreground">
+                      <th className="py-1 pr-3 font-normal">group</th>
+                      <th className="py-1 pr-3 font-normal">stage</th>
+                      <th className="py-1 pr-3 font-normal">cost now</th>
+                      <th className="py-1 pr-3 font-normal">bid</th>
+                      <th className="py-1 font-normal">basis</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {plan.bids.map((b) => (
+                      <tr key={b.entity.id} className="border-t border-border align-top">
+                        <td className="py-1.5 pr-3">
+                          {b.entity.label ?? b.entity.id}
+                          <div className="mt-1 max-w-lg font-sans text-[11px] leading-relaxed text-muted-foreground">
+                            {b.reason}
+                          </div>
+                        </td>
+                        <td className="py-1.5 pr-3">{b.purpose ?? "—"}</td>
+                        <td className="py-1.5 pr-3 text-muted-foreground">
+                          {b.observedCpcMicros === null
+                            ? "—"
+                            : microsToDecimalString(b.observedCpcMicros)}
+                        </td>
+                        <td className="py-1.5 pr-3 text-primary">
+                          {b.proposedBidMicros === 0
+                            ? "—"
+                            : microsToDecimalString(b.proposedBidMicros)}
+                        </td>
+                        <td className="py-1.5">{b.basis.replace(/_/g, " ")}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+
+                {plan.stages.length > 0 ? (
+                  <div className="mt-6">
+                    <div className="label-mono">Where the budget should sit</div>
+                    <table className="mt-2 w-full text-left font-mono text-xs">
+                      <thead>
+                        <tr className="text-muted-foreground">
+                          <th className="py-1 pr-3 font-normal">stage</th>
+                          <th className="py-1 pr-3 font-normal">now</th>
+                          <th className="py-1 font-normal">proposed</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {plan.stages.map((st) => (
+                          <tr key={st.purpose} className="border-t border-border align-top">
+                            <td className="py-1.5 pr-3">
+                              {st.purpose}
+                              <div className="mt-1 max-w-lg font-sans text-[11px] leading-relaxed text-muted-foreground">
+                                {st.reason}
+                              </div>
+                            </td>
+                            <td className="py-1.5 pr-3 text-muted-foreground">
+                              {st.currentSharePct}%
+                            </td>
+                            <td className="py-1.5 text-primary">{st.proposedSharePct}%</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : null}
+
+                {plan.experiments.length > 0 ? (
+                  <div className="mt-6">
+                    <div className="label-mono">Test one thing at a time</div>
+                    <div className="mt-2 space-y-3">
+                      {plan.experiments.map((x) => (
+                        <div key={x.id} className="rounded-md border border-border p-3">
+                          <div className="text-sm font-semibold">{x.hypothesis}</div>
+                          <dl className="mt-2 space-y-1 text-xs leading-relaxed text-muted-foreground">
+                            <div>
+                              <span className="label-mono">Variable</span>{" "}
+                              <span className="font-mono">{x.variable}</span> — {x.change}
+                            </div>
+                            <div>
+                              <span className="label-mono">Success</span> {x.successMetric}
+                            </div>
+                            <div>
+                              <span className="label-mono">Stop rule</span> {x.stopRule}
+                            </div>
+                          </dl>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                {plan.needsInput.map((n) => (
+                  <p key={n} className="mt-3 text-sm leading-relaxed text-foreground">
+                    {n}
+                  </p>
+                ))}
+                {plan.notes.map((n) => (
+                  <p key={n} className="mt-3 text-xs leading-relaxed text-muted-foreground">
+                    {n}
+                  </p>
+                ))}
+              </div>
+            ) : null}
+
             {producible && producible.changes ? (
               <div className="rounded-lg border border-primary/40 bg-surface-2 p-5">
                 <h3 className="font-display text-base font-semibold">Now take it to the account</h3>
@@ -318,9 +450,12 @@ export function ResultsImport() {
                     <button
                       type="button"
                       className={button}
-                      onClick={() => download("ad-groups-updated.csv", revision.csv)}
+                      onClick={() => {
+                        download(`ad-groups-v${version}.csv`, revision.csv);
+                        setVersion((v) => v + 1);
+                      }}
                     >
-                      Download the updated ad-group file
+                      Download ad-groups-v{version}.csv
                     </button>
                   ) : null}
                 </div>
@@ -366,15 +501,23 @@ export function ResultsImport() {
                           <tr className="text-muted-foreground">
                             <th className="py-1 pr-3 font-normal">ad group</th>
                             <th className="py-1 pr-3 font-normal">field</th>
+                            <th className="py-1 pr-3 font-normal">stage</th>
                             <th className="py-1 pr-3 font-normal">before</th>
                             <th className="py-1 font-normal">after</th>
                           </tr>
                         </thead>
                         <tbody>
                           {revision.changed.map((c) => (
-                            <tr key={c.adGroupId} className="border-t border-border">
-                              <td className="py-1.5 pr-3">{c.adGroupName || c.adGroupId}</td>
-                              <td className="py-1.5 pr-3">{c.field}</td>
+                            <tr key={c.adGroupId} className="border-t border-border align-top">
+                              <td className="py-1.5 pr-3">
+                                {c.adGroupName || c.adGroupId}
+                                {c.reason ? (
+                                  <div className="mt-1 max-w-md font-sans text-[11px] leading-relaxed text-muted-foreground">
+                                    {c.reason}
+                                  </div>
+                                ) : null}
+                              </td>
+                              <td className="py-1.5 pr-3">{c.purpose ?? "unlabelled"}</td>
                               <td className="py-1.5 pr-3 text-muted-foreground line-through">
                                 {c.before}
                               </td>
