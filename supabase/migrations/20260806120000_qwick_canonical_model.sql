@@ -13,7 +13,7 @@
 --   * A locked campaign version is immutable, enforced by trigger.
 --   * Every tenant table has RLS keyed to organisation membership.
 
--- ===================================================================
+-- ==================================================================
 -- Enums
 -- ===================================================================
 
