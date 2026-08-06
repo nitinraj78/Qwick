@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { GROUP_ORDER, buildChecklist, progressOf } from "./launch-checklist";
+import {
+  GROUP_ORDER,
+  buildChecklist,
+  progressOf,
+  verifyAdBody,
+  verifyAdTitle,
+  verifyDestination,
+} from "./launch-checklist";
 import { planCampaign } from "./budget-planner";
 
 const M = 1_000_000;
@@ -104,5 +111,72 @@ describe("progress", () => {
     const all = new Set(items.map((i) => i.id));
     const p = progressOf(items, all);
     expect(p.done).toBe(p.total);
+  });
+});
+
+describe("steps that prove themselves", () => {
+  it("accepts a title inside the platform limit and reports the count", () => {
+    const r = verifyAdTitle.check("We Do Exfoliation Better");
+    expect(r.ok).toBe(true);
+    expect(r.message).toMatch(/24 of 50 characters/);
+  });
+
+  it("rejects a title that would be rejected at review", () => {
+    const r = verifyAdTitle.check("x".repeat(51));
+    expect(r.ok).toBe(false);
+    expect(r.message).toMatch(/will be rejected/);
+  });
+
+  it("rejects a two-character title", () => {
+    expect(verifyAdTitle.check("ab").ok).toBe(false);
+  });
+
+  it("warns about truncation even when the body is legal", () => {
+    const r = verifyAdBody.check("x".repeat(90));
+    expect(r.ok).toBe(true);
+    expect(r.message).toMatch(/may be truncated/);
+  });
+
+  it("does not nag when the body is comfortably short", () => {
+    const r = verifyAdBody.check("Rolls away dead skin with water alone.");
+    expect(r.ok).toBe(true);
+    expect(r.message).not.toMatch(/truncated/);
+  });
+
+  it("rejects a body over the cap", () => {
+    expect(verifyAdBody.check("x".repeat(101)).ok).toBe(false);
+  });
+
+  it("catches an invented query-parameter template", () => {
+    const r = verifyDestination.check("https://a.com/p?kw={keyword}");
+    expect(r.ok).toBe(false);
+    expect(r.message).toMatch(/\{keyword\}/);
+    expect(r.message).toMatch(/arrives literally/);
+  });
+
+  it("accepts the supported templates", () => {
+    const r = verifyDestination.check("https://a.com/p?c={campaign_id}&a={ad_id}");
+    expect(r.ok).toBe(true);
+    expect(r.message).toMatch(/attributable/);
+  });
+
+  it("warns when a valid URL carries no parameters at all", () => {
+    const r = verifyDestination.check("https://a.com/p");
+    expect(r.ok).toBe(true);
+    expect(r.message).toMatch(/indistinguishable from direct/);
+  });
+
+  it("rejects an insecure or malformed URL", () => {
+    expect(verifyDestination.check("http://a.com").ok).toBe(false);
+    expect(verifyDestination.check("dermasuri.com").ok).toBe(false);
+  });
+
+  it("says nothing has been pasted rather than passing an empty field", () => {
+    expect(verifyAdTitle.check("   ").ok).toBe(false);
+  });
+
+  it("attaches verifiers to the steps that can prove themselves", () => {
+    const withVerify = items.filter((i) => i.verify).map((i) => i.id);
+    expect(withVerify).toEqual(expect.arrayContaining(["adcopy", "adbody", "landing"]));
   });
 });

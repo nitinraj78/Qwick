@@ -97,6 +97,34 @@ export function LaunchChecklist(props: {
   );
 }
 
+function Verify({ item }: { item: ChecklistItem }) {
+  const [value, setValue] = useState("");
+  const v = item.verify;
+  if (!v) return null;
+  const result = value.trim() ? v.check(value) : null;
+
+  const Input = v.multiline ? "textarea" : "input";
+  return (
+    <div className="mt-3 rounded-lg border border-border bg-surface-2 p-3">
+      <label className="label-mono block text-[10px]">{v.label}</label>
+      <Input
+        value={value}
+        onChange={(e: { target: { value: string } }) => setValue(e.target.value)}
+        placeholder={v.placeholder}
+        aria-label={v.label}
+        rows={v.multiline ? 2 : undefined}
+        className="mt-1.5 w-full rounded-md border border-input bg-surface px-2 py-2 font-mono text-xs outline-none focus:border-primary"
+      />
+      {result ? (
+        <p className={`mt-2 text-xs leading-relaxed ${result.ok ? "text-primary" : "text-accent"}`}>
+          {result.ok ? "Passes — " : "Would fail — "}
+          {result.message}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function Row({
   item,
   ticked,
@@ -139,6 +167,7 @@ function Row({
           {item.statusNote ? (
             <p className="mt-1 text-xs text-muted-foreground">{item.statusNote}</p>
           ) : null}
+          {item.verify ? <Verify item={item} /> : null}
           <button
             onClick={onExpand}
             aria-expanded={expanded}
