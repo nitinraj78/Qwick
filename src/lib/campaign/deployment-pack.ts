@@ -18,6 +18,13 @@ import { exportAdGroupCsv, type AdGroupExportInput } from "@/lib/export/adgroup-
 import { serializeCsv } from "@/lib/export/csv";
 import { microsToDecimalString } from "@/lib/platform/openai-ads-facts";
 import type { Verdict } from "./budget-planner";
+import {
+  adGroupName,
+  campaignName,
+  purposeForObjective,
+  purposeFromStage,
+  type Purpose,
+} from "./naming";
 
 export type PackInput = {
   report: PartialReport;
@@ -52,24 +59,40 @@ const slug = (s: string) =>
  */
 export function adGroupsFromReport(input: PackInput): AdGroupExportInput[] {
   const hints = input.report.adsReadiness?.contextHints ?? [];
-  const campaignName = `${input.report.business?.companyName ?? "Campaign"} — ${
-    input.verdict.objective === "impressions"
-      ? "Reach"
-      : input.verdict.objective === "clicks"
-        ? "Clicks"
-        : "Conversions"
-  }`;
+  const brand = input.report.business?.companyName ?? "Campaign";
+  const campaignPurpose = purposeForObjective(input.verdict.objective);
 
-  return hints.map((h, i) => ({
-    qwickAdGroupId: `qag_${i + 1}`,
-    externalAdGroupId: null,
-    externalCampaignId: null,
-    campaignName,
-    adGroupName: h.audience?.trim() || h.hint.slice(0, 60),
-    maxBidMicros: input.verdict.bid.maxBidMicros,
-    currency: input.currency,
-    contextHints: [h.hint],
-  }));
+  // Journey stages, when the report produced them, give each ad group a real
+  // funnel position instead of everything defaulting to the campaign purpose.
+  const stages = (input.report.journey ?? [])
+    .map((j) => purposeFromStage(j.stage))
+    .filter((p): p is Purpose => p !== null);
+
+  const name = campaignName({
+    brand,
+    purpose: campaignPurpose,
+    objective: input.verdict.objective,
+    version: 1,
+  });
+
+  return hints.map((h, i) => {
+    const purpose = stages[i % Math.max(stages.length, 1)] ?? campaignPurpose;
+    return {
+      qwickAdGroupId: `qag_${i + 1}`,
+      externalAdGroupId: null,
+      externalCampaignId: null,
+      campaignName: name,
+      // Purpose first, then the shopper job it serves. An ad group named only
+      // after its audience cannot be grouped by funnel stage in a report.
+      adGroupName: adGroupName({
+        purpose,
+        shopperJob: h.audience?.trim() || h.hint.slice(0, 60),
+      }),
+      maxBidMicros: input.verdict.bid.maxBidMicros,
+      currency: input.currency,
+      contextHints: [h.hint],
+    };
+  });
 }
 
 export function buildDeploymentPack(input: PackInput): DeploymentPack {
@@ -212,14 +235,32 @@ budget learning is the entire return.
 - [ ] If browser and server events both fire, confirm they deduplicate
 - [ ] Agree the UTM or query-parameter scheme so clicks are attributable
 ${verdict.objective !== "conversions" ? "\n> Conversions is unavailable until this section is done. Once the event is firing, re-run this planner and the objective may change.\n" : ""}
-## 5. Before you unpause
+## 5. Onboarding — access and tracking
+
+Modelled on the SEM onboarding checklist: item, why, when.
+
+| Item | Why | When |
+| --- | --- | --- |
+| Ads Manager access | MCC-equivalent access for the whole team, not one login | Setup |
+| Billing confirmed | Payment method valid and threshold understood | Setup |
+| Currency and timezone | Every report and bid is denominated by these | Setup |
+| Analytics access | To see what the clicks did after the click | Setup |
+| Conversion data source | Ads Manager cannot measure anything without one | Setup |
+| Conversion event | Created, implemented, logged, and linked to the campaign | Setup |
+| Event validated | Fired on a real order, not just in a test harness | Setup |
+| Landing page platform | Named, and someone can publish a new page this week | Setup |
+| Product feed | Only if running a product-feed campaign; SFTP, not the API | Setup |
+| UTM scheme agreed | So clicks are attributable outside Ads Manager | Setup |
+| Reporting cadence | Who reads what, how often, and what decision it drives | Weekly |
+
+## 6. Before you unpause
 
 - [ ] Billing is current — Ads Manager → Billing
 - [ ] Currency and timezone match this plan (${currency})
 - [ ] Every object is still **paused**
 - [ ] The client has seen \`campaign-plan.csv\` and their questions are answered
 
-## 6. After it runs
+## 7. After it runs
 
 - [ ] Export cumulative values, daily values, and export for edit
 - [ ] Import them into Qwick to reconcile what actually applied
