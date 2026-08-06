@@ -464,3 +464,111 @@ export function deliveryRisk(
   if (knownMarketBidMicros === null || knownMarketBidMicros <= 0) return "unknown";
   return bidMicros < knownMarketBidMicros * 0.5 ? "may_not_serve" : "likely_serves";
 }
+
+/* ------------------------------------------------------------------ *
+ * A bid is a range, not a number
+ * ------------------------------------------------------------------ */
+
+export type BidRange = {
+  lowMicros: number;
+  likelyMicros: number;
+  highMicros: number;
+  /** Volume at each end. The spread is the point. */
+  unitsAtLow: number;
+  unitsAtHigh: number;
+  note: string;
+};
+
+/**
+ * What a click will actually cost is set by an auction Qwick cannot see.
+ *
+ * Quoting one number — "USD 1.00, about 50 clicks" — reads as a forecast and
+ * is the single most checkable thing in a client plan. It was also wrong: the
+ * account's live ad group sat at USD 4.00, so the real answer was closer to 12
+ * clicks, and at USD 1.00 possibly zero.
+ *
+ * The honest shape is a range. Where the account has evidence — its own
+ * observed cost per click, or the max CPC already configured — the range is
+ * centred there. Where it has none, the range is wide and says so, because a
+ * narrow range from no data is the same lie in a smaller font.
+ */
+export function bidRange(
+  budgetMicros: number,
+  likelyMicros: number,
+  hasMarketEvidence: boolean,
+): BidRange {
+  // With evidence, ±40%. Without, the plausible band is far wider — a category
+  // can clear anywhere from cents to several currency units.
+  const spread = hasMarketEvidence ? 0.4 : 0.75;
+  const low = Math.max(1, Math.round(likelyMicros * (1 - spread)));
+  const high = Math.max(low + 1, Math.round(likelyMicros * (1 + spread)));
+
+  return {
+    lowMicros: low,
+    likelyMicros,
+    highMicros: high,
+    // Cheap clicks buy more of them, so low bid = high volume.
+    unitsAtLow: low > 0 ? Math.floor(budgetMicros / high) : 0,
+    unitsAtHigh: high > 0 ? Math.floor(budgetMicros / low) : 0,
+    note: hasMarketEvidence
+      ? "Centred on what this account has actually paid. The auction still decides, so treat the ends as the realistic band rather than the middle as a promise."
+      : "No cost-per-click evidence exists for this account, so this band is wide on purpose. Run a small campaign and the range narrows to something worth planning against — that first spend buys information, not orders.",
+  };
+}
+
+/* ------------------------------------------------------------------ *
+ * Should this client hire anyone at all?
+ * ------------------------------------------------------------------ */
+
+export type ServiceModel = {
+  recommendation: "self_serve" | "managed";
+  headline: string;
+  reasoning: string;
+  /** Management fee as a multiple of the media budget. */
+  feeToMediaRatio: number | null;
+};
+
+/**
+ * The uncomfortable arithmetic, stated rather than hidden.
+ *
+ * A retainer has to be justified by what it changes, not by a percentage of
+ * spend — 10% of USD 50 is USD 5, which buys nobody's attention. But a USD
+ * 1,200 retainer against USD 50 of media is 24x the thing being managed, and
+ * no client accepts that framing however good the work is.
+ *
+ * So Qwick says it first. Below the threshold the product is the checklist and
+ * the client runs it themselves; above it, management is arguable. Telling
+ * someone not to hire you is the most credible thing a tool can do, and it is
+ * also true.
+ */
+export function serviceModel(budgetMicros: number, monthlyFeeMicros: number): ServiceModel {
+  const ratio = budgetMicros > 0 ? monthlyFeeMicros / budgetMicros : null;
+
+  if (ratio === null || ratio > 1) {
+    return {
+      recommendation: "self_serve",
+      headline: "Run this one yourself",
+      reasoning:
+        ratio === null
+          ? "No budget has been set, so there is nothing to manage yet."
+          : `Management would cost ${ratio.toFixed(1)}x the media budget. Paying more to manage a campaign than the campaign spends is not a service, it is an overhead. Everything needed to run this is on the checklist below — the campaign is small enough to do in an afternoon, and the point of a first campaign is information, not scale.`,
+      feeToMediaRatio: ratio,
+    };
+  }
+
+  if (ratio > 0.3) {
+    return {
+      recommendation: "self_serve",
+      headline: "Still cheaper to run yourself",
+      reasoning: `Management would take ${Math.round(ratio * 100)}% of total spend. At that share the fee, not the auction, decides your cost per click. Follow the checklist, get the campaign live, and revisit once the media budget is large enough that expertise moves more money than it costs.`,
+      feeToMediaRatio: ratio,
+    };
+  }
+
+  return {
+    recommendation: "managed",
+    headline: "Worth managing",
+    reasoning: `Management is ${Math.round(ratio * 100)}% of spend, so a modest improvement in cost per acquisition pays for it. At this level the work that earns the fee is not uploading files — it is measuring where AI names you, writing against the gaps, fixing the pages that lose the clicks, and telling you when the spend is not working.`,
+    feeToMediaRatio: ratio,
+  };
+}

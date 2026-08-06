@@ -1,6 +1,12 @@
 import { useMemo, useState } from "react";
 import type { PartialReport } from "@/lib/report-types";
-import { planCampaign, summarize, type CampaignHistory } from "@/lib/campaign/budget-planner";
+import {
+  bidRange,
+  planCampaign,
+  serviceModel,
+  summarize,
+  type CampaignHistory,
+} from "@/lib/campaign/budget-planner";
 import { buildDeploymentPack } from "@/lib/campaign/deployment-pack";
 import { Panel } from "./primitives";
 import { LaunchChecklist } from "./LaunchChecklist";
@@ -33,6 +39,7 @@ export function CampaignPlanner({ report }: { report: PartialReport }) {
   const [margin, setMargin] = useState("");
   const [cvr, setCvr] = useState("");
   const [marketBid, setMarketBid] = useState("");
+  const [fee, setFee] = useState("1200");
   const [ranBefore, setRanBefore] = useState<"unanswered" | "yes" | "no">("unanswered");
   const [history, setHistory] = useState<{ spend: string; clicks: string; conversions: string }[]>([
     { spend: "", clicks: "", conversions: "" },
@@ -81,6 +88,15 @@ export function CampaignPlanner({ report }: { report: PartialReport }) {
       }),
     [report, verdict, budget, currency],
   );
+
+  const cur = currency.toUpperCase().slice(0, 3) || "USD";
+  const range = bidRange(
+    toMicros(budget),
+    verdict.bid.maxBidMicros,
+    marketBid.trim() !== "" || ranBefore === "yes",
+  );
+  const service = serviceModel(toMicros(budget), toMicros(fee));
+  const fmt = (m: number) => `${cur} ${(m / M).toFixed(2)}`;
 
   const objectiveLabel =
     verdict.objective === "impressions"
@@ -262,13 +278,48 @@ export function CampaignPlanner({ report }: { report: PartialReport }) {
             <div className="mt-1 font-display text-3xl font-bold text-primary">
               {objectiveLabel}
             </div>
-            <p className="mt-2 font-mono text-sm">
-              {summarize(verdict, currency.toUpperCase().slice(0, 3) || "USD", toMicros(budget))}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              A ceiling, not a forecast — it assumes every auction is won at this price.
-            </p>
+            <p className="mt-2 font-mono text-sm">{summarize(verdict, cur, toMicros(budget))}</p>
+
+            <div className="mt-4 rounded-lg border border-border bg-surface p-4">
+              <div className="label-mono">What a click is likely to cost</div>
+              <div className="mt-2 flex items-baseline gap-2 font-display text-2xl font-bold">
+                <span>{fmt(range.lowMicros)}</span>
+                <span className="text-base text-muted-foreground">to</span>
+                <span>{fmt(range.highMicros)}</span>
+              </div>
+              <p className="mt-1 font-mono text-sm text-muted-foreground">
+                roughly {range.unitsAtLow}–{range.unitsAtHigh} {verdict.bid.unit} for{" "}
+                {fmt(toMicros(budget))}
+              </p>
+              <p className="mt-3 text-xs leading-relaxed text-muted-foreground">{range.note}</p>
+            </div>
             <p className="mt-3 text-xs text-muted-foreground">{verdict.bid.rationale}</p>
+          </div>
+
+          <div
+            className={`rounded-xl border p-5 ${
+              service.recommendation === "managed"
+                ? "border-primary/30 bg-primary/10"
+                : "border-border bg-surface-2"
+            }`}
+          >
+            <div className="flex flex-wrap items-baseline justify-between gap-3">
+              <div className="label-mono">Who should run this</div>
+              <label className="flex items-center gap-2">
+                <span className="label-mono text-[10px]">Monthly fee</span>
+                <input
+                  className="h-8 w-24 rounded-md border border-input bg-surface px-2 font-mono text-xs outline-none focus:border-primary"
+                  value={fee}
+                  onChange={(e) => setFee(e.target.value)}
+                  inputMode="decimal"
+                  aria-label="Monthly management fee"
+                />
+              </label>
+            </div>
+            <div className="mt-2 font-display text-xl font-semibold">{service.headline}</div>
+            <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+              {service.reasoning}
+            </p>
           </div>
 
           {verdict.reasoning.length > 0 ? (

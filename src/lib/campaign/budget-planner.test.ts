@@ -4,9 +4,11 @@ import {
   hasRunAnything,
   observedConversionRate,
   observedCpcMicros,
+  bidRange,
   breakEvenCpcMicros,
   deliveryRisk,
   planCampaign,
+  serviceModel,
   weightedBidMicros,
   summarize,
   type CampaignHistory,
@@ -392,5 +394,79 @@ describe("bidding on value, not on budget", () => {
 
   it("treats an unknown stage as neutral rather than throwing", () => {
     expect(weightedBidMicros(2 * M2, "Retention")).toBe(2 * M2);
+  });
+});
+
+describe("a bid is a range, not a number", () => {
+  const M3 = 1_000_000;
+
+  it("widens the band when the account has no cost-per-click evidence", () => {
+    const withEvidence = bidRange(50 * M3, 2 * M3, true);
+    const without = bidRange(50 * M3, 2 * M3, false);
+    const spreadWith = withEvidence.highMicros - withEvidence.lowMicros;
+    const spreadWithout = without.highMicros - without.lowMicros;
+    expect(spreadWithout).toBeGreaterThan(spreadWith);
+  });
+
+  it("says why the band is wide rather than hiding it", () => {
+    expect(bidRange(50 * M3, 2 * M3, false).note).toMatch(/wide on purpose/);
+    expect(bidRange(50 * M3, 2 * M3, false).note).toMatch(/buys information, not orders/);
+  });
+
+  it("gives fewer clicks at the expensive end, more at the cheap end", () => {
+    const r = bidRange(50 * M3, 2 * M3, true);
+    expect(r.unitsAtLow).toBeLessThan(r.unitsAtHigh);
+  });
+
+  it("brackets the likely bid", () => {
+    const r = bidRange(50 * M3, 2 * M3, true);
+    expect(r.lowMicros).toBeLessThan(r.likelyMicros);
+    expect(r.highMicros).toBeGreaterThan(r.likelyMicros);
+  });
+
+  it("never proposes a bid below the platform minimum", () => {
+    expect(bidRange(50 * M3, 1, false).lowMicros).toBeGreaterThanOrEqual(1);
+  });
+
+  it("shows the Dermasuri case honestly", () => {
+    // $50 at a $4 centre: roughly 8 to 20 clicks, not "about 50".
+    const r = bidRange(50 * M3, 4 * M3, true);
+    expect(r.unitsAtLow).toBeLessThanOrEqual(10);
+    expect(r.unitsAtHigh).toBeLessThanOrEqual(25);
+  });
+});
+
+describe("telling a client not to hire you", () => {
+  const M3 = 1_000_000;
+  const FEE = 1200 * M3;
+
+  it("refuses the retainer when it costs more than the media", () => {
+    const s = serviceModel(50 * M3, FEE);
+    expect(s.recommendation).toBe("self_serve");
+    expect(s.reasoning).toMatch(/24\.0x the media budget/);
+    expect(s.reasoning).toMatch(/not a service, it is an overhead/);
+  });
+
+  it("still says self-serve when the fee is a large share of spend", () => {
+    const s = serviceModel(2000 * M3, FEE);
+    expect(s.recommendation).toBe("self_serve");
+    expect(s.reasoning).toMatch(/60% of total spend/);
+  });
+
+  it("recommends management once the fee is a modest share", () => {
+    const s = serviceModel(10000 * M3, FEE);
+    expect(s.recommendation).toBe("managed");
+    expect(s.reasoning).toMatch(/12% of spend/);
+    expect(s.reasoning).toMatch(/not uploading files/);
+  });
+
+  it("handles a zero budget without dividing by it", () => {
+    const s = serviceModel(0, FEE);
+    expect(s.feeToMediaRatio).toBeNull();
+    expect(s.recommendation).toBe("self_serve");
+  });
+
+  it("reports the ratio so the client can check the arithmetic", () => {
+    expect(serviceModel(100 * M3, FEE).feeToMediaRatio).toBe(12);
   });
 });

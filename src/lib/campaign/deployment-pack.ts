@@ -17,7 +17,7 @@ import type { PartialReport } from "@/lib/report-types";
 import { exportAdGroupCsv, type AdGroupExportInput } from "@/lib/export/adgroup-csv-adapter";
 import { serializeCsv } from "@/lib/export/csv";
 import { microsToDecimalString } from "@/lib/platform/openai-ads-facts";
-import type { Verdict } from "./budget-planner";
+import { bidRange, serviceModel, type Verdict } from "./budget-planner";
 import {
   adGroupName,
   campaignName,
@@ -142,10 +142,24 @@ function buildPlanCsv(input: PackInput, adGroups: AdGroupExportInput[]): string 
     ["Objective", objective],
     ["Lifetime budget", `${currency} ${microsToDecimalString(budgetMicros, 2)}`],
     ["Max bid", `${currency} ${microsToDecimalString(verdict.bid.maxBidMicros, 2)}`],
-    [
-      "Maximum volume",
-      `up to ${verdict.bid.estimatedUnits} ${verdict.bid.unit} — a ceiling, not a forecast. It assumes every auction is won at this bid; below the clearing price delivery can be zero.`,
-    ],
+    ...(() => {
+      const r = bidRange(
+        budgetMicros,
+        verdict.bid.maxBidMicros,
+        verdict.bid.recommendedByQwick === false,
+      );
+      return [
+        [
+          "Likely cost per click",
+          `${currency} ${microsToDecimalString(r.lowMicros, 2)} to ${currency} ${microsToDecimalString(r.highMicros, 2)} — the auction decides, not us.`,
+        ],
+        [
+          "Likely volume",
+          `roughly ${r.unitsAtLow}-${r.unitsAtHigh} ${verdict.bid.unit}. A band, not a forecast; below the clearing price delivery can be zero.`,
+        ],
+        ["Range basis", r.note],
+      ];
+    })(),
     ["Bid basis", verdict.bid.rationale],
     ["Recommendation basis", verdict.basis],
     [
