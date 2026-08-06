@@ -52,7 +52,7 @@ function Landing() {
       <div className="pointer-events-none absolute inset-0 grid-backdrop opacity-70" />
       <div className="pointer-events-none absolute -top-40 left-1/2 size-[720px] -translate-x-1/2 glow-orb" />
 
-      <div className="relative mx-auto max-w-6xl px-6 pb-24">
+      <div className="relative mx-auto max-w-6xl px-4 pb-24 sm:px-6">
         <nav className="flex items-center justify-between py-8">
           <div className="flex items-center gap-2.5">
             <span className="grid size-8 place-items-center rounded-md bg-primary font-display text-sm font-bold text-primary-foreground">
@@ -64,11 +64,11 @@ function Landing() {
         </nav>
 
         {/* Hero */}
-        <section className="pt-14 text-center md:pt-24">
+        <section className="pt-10 text-center sm:pt-14 md:pt-24">
           <span className="label-mono rounded-full border border-border bg-surface px-3 py-1.5">
             10 Agents · One URL
           </span>
-          <h1 className="mx-auto mt-6 max-w-4xl text-4xl font-bold leading-[1.05] text-primary md:text-6xl">
+          <h1 className="mx-auto mt-6 max-w-4xl text-3xl font-bold leading-[1.1] text-primary sm:text-4xl sm:leading-[1.05] md:text-6xl">
             We tell you how you perform inside AI conversations.
           </h1>
           <p className="mx-auto mt-6 max-w-2xl text-base text-muted-foreground md:text-lg">
@@ -104,7 +104,7 @@ function Landing() {
         </section>
 
         {/* Agents */}
-        <section className="mt-28">
+        <section className="mt-16 sm:mt-28">
           <div className="label-mono">What happens after clicking Analyze</div>
           <h2 className="mt-3 text-3xl font-bold md:text-4xl">Ten agents run on one URL</h2>
           <div className="mt-8 grid gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid-cols-2 lg:grid-cols-3">
@@ -121,10 +121,10 @@ function Landing() {
         </section>
 
         {/* Signature metric */}
-        <section className="mt-24 grid gap-6 lg:grid-cols-2">
+        <section className="mt-16 grid gap-6 sm:mt-24 lg:grid-cols-2">
           <div className="panel p-8">
             <div className="label-mono text-primary">The signature metric</div>
-            <div className="mt-4 font-display text-7xl font-bold">
+            <div className="mt-4 font-display text-6xl font-bold sm:text-7xl">
               72<span className="text-2xl text-muted-foreground">/100</span>
             </div>
             <div className="mt-6 space-y-3">
@@ -177,7 +177,7 @@ function Landing() {
         </section>
 
         {/* Vision */}
-        <section className="mt-24">
+        <section className="mt-16 sm:mt-24">
           <div className="label-mono">The long-term vision</div>
           <h2 className="mt-3 max-w-3xl text-3xl font-bold md:text-4xl">
             An AI Customer Intelligence Operating System
@@ -195,7 +195,7 @@ function Landing() {
         </section>
 
         {/* CTA -*/}
-        <section className="mt-24 rounded-2xl border border-primary/30 bg-primary/10 p-10 text-center">
+        <section className="mt-16 rounded-2xl sm:mt-24 border border-primary/30 bg-primary/10 p-6 text-center sm:p-10">
           <h2 className="text-3xl font-bold md:text-4xl">One URL → Complete AI Intelligence</h2>
           <p className="mx-auto mt-3 max-w-xl text-muted-foreground">
             Find out whether AI recommends you, your competitor, or nobody at all.
@@ -206,7 +206,7 @@ function Landing() {
                 ? navigate({ to: "/report", search: { url: url.trim(), refresh: false } })
                 : document.getElementById("url-input")?.focus()
             }
-            className="mt-8 h-14 rounded-xl bg-primary px-10 font-display text-base font-semibold text-primary-foreground transition-transform hover:-translate-y-0.5"
+            className="mt-8 h-14 w-full rounded-xl bg-primary px-10 font-display text-base font-semibold text-primary-foreground transition-transform hover:-translate-y-0.5 sm:w-auto"
           >
             Run the analysis
           </button>

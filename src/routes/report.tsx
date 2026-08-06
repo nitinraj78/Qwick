@@ -86,7 +86,7 @@ function ReportPage() {
   return (
     <main className="relative min-h-screen">
       <div className="pointer-events-none absolute inset-x-0 top-0 h-80 grid-backdrop opacity-60" />
-      <div className="relative mx-auto max-w-7xl px-6 pb-24">
+      <div className="relative mx-auto max-w-7xl px-4 pb-24 sm:px-6">
         <nav className="flex flex-wrap items-center justify-between gap-4 py-8">
           <Link to="/" className="flex items-center gap-2.5">
             <span className="grid size-8 place-items-center rounded-md bg-primary font-display text-sm font-bold text-primary-foreground">
