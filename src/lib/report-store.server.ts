@@ -1,6 +1,7 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import type { Json } from "@/integrations/supabase/types";
 import type { Report } from "./report-types";
+import { normalizeStoredReport } from "./report/normalize";
 
 const FRESH_FOR_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -56,7 +57,7 @@ export async function getReportBySlug(
   if (!data) return null;
   return {
     slug: data.slug,
-    report: data.report as unknown as Report,
+    report: normalizeStoredReport(data.report),
     createdAt: data.created_at,
   };
 }
@@ -83,7 +84,7 @@ export async function findFreshReport(
   if (!data) return null;
   return {
     slug: data.slug,
-    report: data.report as unknown as Report,
+    report: normalizeStoredReport(data.report),
     createdAt: data.created_at,
   };
 }
