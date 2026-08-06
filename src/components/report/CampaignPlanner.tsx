@@ -28,24 +28,25 @@ export function CampaignPlanner({ report }: { report: PartialReport }) {
   const [currency, setCurrency] = useState("USD");
   const [bid, setBid] = useState("");
   const [hasEvent, setHasEvent] = useState(false);
-  const [ranBefore, setRanBefore] = useState(false);
+  const [ranBefore, setRanBefore] = useState<"unanswered" | "yes" | "no">("unanswered");
   const [history, setHistory] = useState<{ spend: string; clicks: string; conversions: string }[]>([
     { spend: "", clicks: "", conversions: "" },
   ]);
 
   const verdict = useMemo(() => {
-    const parsed: CampaignHistory[] = ranBefore
-      ? history
-          .filter((h) => h.spend.trim() !== "")
-          .map((h, i) => ({
-            label: `Past campaign ${i + 1}`,
-            objective: "clicks" as const,
-            spendMicros: toMicros(h.spend),
-            impressions: null,
-            clicks: h.clicks.trim() === "" ? null : Number(h.clicks),
-            conversions: h.conversions.trim() === "" ? null : Number(h.conversions),
-          }))
-      : [];
+    const parsed: CampaignHistory[] =
+      ranBefore === "yes"
+        ? history
+            .filter((h) => h.spend.trim() !== "")
+            .map((h, i) => ({
+              label: `Past campaign ${i + 1}`,
+              objective: "clicks" as const,
+              spendMicros: toMicros(h.spend),
+              impressions: null,
+              clicks: h.clicks.trim() === "" ? null : Number(h.clicks),
+              conversions: h.conversions.trim() === "" ? null : Number(h.conversions),
+            }))
+        : [];
 
     return planCampaign({
       budgetMicros: toMicros(budget),
@@ -53,6 +54,7 @@ export function CampaignPlanner({ report }: { report: PartialReport }) {
       maxBidMicros: bid.trim() === "" ? null : toMicros(bid),
       hasActiveStandardConversionEvent: hasEvent,
       history: parsed,
+      historyAnswered: ranBefore !== "unanswered",
       measuredMentionRate: report.mentionRate ?? null,
       probeCount: report.probeCount ?? 0,
     });
@@ -135,23 +137,36 @@ export function CampaignPlanner({ report }: { report: PartialReport }) {
             </span>
           </label>
 
-          <label className="flex items-start gap-3 rounded-lg border border-border bg-surface-2 p-4">
-            <input
-              type="checkbox"
-              checked={ranBefore}
-              onChange={(e) => setRanBefore(e.target.checked)}
-              className="mt-1 size-4 accent-[var(--color-primary)]"
-            />
-            <span className="text-sm">
-              I have run campaigns before
-              <span className="mt-1 block text-xs text-muted-foreground">
-                Past spend and clicks let us set the bid from what you actually paid, instead of a
-                guess.
-              </span>
-            </span>
-          </label>
+          <div
+            className={`rounded-lg border p-4 ${
+              ranBefore === "unanswered"
+                ? "border-accent/50 bg-accent/10"
+                : "border-border bg-surface-2"
+            }`}
+          >
+            <div className="label-mono">Has this account run campaigns before?</div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              We size the bid from what you actually pay per click. Leaving this unanswered is not a
+              &ldquo;no&rdquo; — it blocks the bid estimate.
+            </p>
+            <div className="mt-3 flex gap-2">
+              {(["yes", "no"] as const).map((v) => (
+                <button
+                  key={v}
+                  onClick={() => setRanBefore(v)}
+                  className={`h-9 rounded-lg px-4 font-display text-xs font-semibold ${
+                    ranBefore === v
+                      ? "bg-primary text-primary-foreground"
+                      : "border border-border hover:border-primary hover:text-primary"
+                  }`}
+                >
+                  {v === "yes" ? "Yes" : "No, this is the first"}
+                </button>
+              ))}
+            </div>
+          </div>
 
-          {ranBefore ? (
+          {ranBefore === "yes" ? (
             <div className="space-y-3 rounded-lg border border-border bg-surface-2 p-4">
               <div className="label-mono">Past campaigns</div>
               {history.map((h, i) => (
@@ -229,7 +244,7 @@ export function CampaignPlanner({ report }: { report: PartialReport }) {
             <div
               key={w.code}
               className={`rounded-xl border p-5 ${
-                w.severity === "high"
+                w.severity === "blocking" || w.severity === "high"
                   ? "border-accent/40 bg-accent/10"
                   : "border-border bg-surface-2"
               }`}

@@ -27,6 +27,16 @@ export type PlannerInput = {
   hasActiveStandardConversionEvent: boolean;
   /** Past campaigns the user has actually run, if any. */
   history: CampaignHistory[];
+  /**
+   * Whether the user has actually answered the history question.
+   *
+   * An unanswered question is not a "no". Treating it as one produced a plan
+   * quoting a USD 1.00 bid and ~50 clicks for an account whose real max CPC
+   * was USD 4.00 — a 4x miss on the one number the client can check in a
+   * minute. Absence of an answer now blocks the bid claim instead of
+   * silently becoming evidence.
+   */
+  historyAnswered: boolean;
   /** Measured brand mention rate from live probes, or null if not measured. */
   measuredMentionRate: number | null;
   probeCount: number;
@@ -197,6 +207,15 @@ export function planCampaign(input: PlannerInput): Verdict {
     });
   }
 
+  if (!input.historyAnswered) {
+    warnings.push({
+      code: "history_unanswered",
+      severity: "blocking",
+      message:
+        "You have not said whether this ad account has run campaigns before. Until you do, the bid below is a guess sized from the budget, not from what this account actually pays per click. If campaigns exist, open Ads Manager, read the max CPC on an existing ad group, and enter it — a wrong bid changes the click estimate several times over.",
+    });
+  }
+
   if (input.probeCount > 0 && input.probeCount < 5) {
     warnings.push({
       code: "thin_measurement",
@@ -257,7 +276,10 @@ function planBid(input: PlannerInput, objective: BiddingType, observedCpc: numbe
     unit,
     recommendedByQwick: true,
     rationale:
-      `No past campaign exists to read a cost per click from, so this is sized backwards from the budget: ` +
+      (input.historyAnswered
+        ? "No past campaign exists to read a cost per click from, so this is "
+        : "Campaign history has not been provided, so this bid is NOT based on what this account pays. It is ") +
+      `sized backwards from the budget: ` +
       `${money(input.budgetMicros, input.currency)} split across at least ${MIN_CLICKS_TO_LEARN} clicks. ` +
       `The goal of a first campaign is enough data to decide, not the top of the auction.`,
   };
@@ -276,9 +298,11 @@ function buildBasis(
 ): string {
   const parts: string[] = [];
   parts.push(
-    ran
-      ? `${input.history.length} past campaign${input.history.length === 1 ? "" : "s"} on this account`
-      : "no past campaigns on this account",
+    !input.historyAnswered
+      ? "UNKNOWN campaign history — not yet answered"
+      : ran
+        ? `${input.history.length} past campaign${input.history.length === 1 ? "" : "s"} on this account`
+        : "no past campaigns on this account",
   );
   parts.push(cpc === null ? "no observed cost per click" : `observed cost per click`);
   parts.push(cvr === null ? "no observed conversion rate" : "observed conversion rate");

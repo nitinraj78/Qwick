@@ -167,3 +167,70 @@ export function validateName(name: string, kind: "campaign" | "ad group" | "ad")
 
   return issues;
 }
+
+/* ------------------------------------------------------------------ *
+ * Inferring a stage from what a hint actually says
+ * ------------------------------------------------------------------ */
+
+/**
+ * Signals that place a shopper moment in the funnel.
+ *
+ * This replaces assigning stages by position. Cycling through the journey
+ * stages produced a "Research" campaign containing one ad group of every
+ * stage, and labelled "Sustainable Beauty Shoppers" as Decision purely because
+ * it happened to be fifth. A stage has to come from what the hint says.
+ *
+ * Ordered most-specific first: a hint that mentions both a comparison and a
+ * purchase is a comparison.
+ */
+const STAGE_SIGNALS: { purpose: Purpose; patterns: RegExp[] }[] = [
+  {
+    purpose: "Decision",
+    patterns: [
+      /\bbuy\b|\bpurchase\b|\border\b|\bcheckout\b|\bdiscount\b|\bcoupon\b|\bdeal\b/i,
+      /\bwhere can i (get|buy|find)\b|\bin stock\b|\bshipping\b|\bdelivery\b/i,
+      /\bprice\b|\bhow much\b|\bcost\b/i,
+    ],
+  },
+  {
+    purpose: "Compare",
+    patterns: [
+      /\bvs\b|\bversus\b|\bcompare[ds]?\b|\bcomparison\b|\bdifference between\b/i,
+      /\bbetter than\b|\balternative(s)? to\b|\binstead of\b|\bor\b.*\?\s*$/i,
+      /\bwhich (one|is|brand|product)\b|\bbest\b/i,
+    ],
+  },
+  {
+    purpose: "Evaluate",
+    patterns: [
+      /\breview(s)?\b|\bdoes it (work|help)\b|\bis it (safe|worth|good)\b/i,
+      /\bhow long\b|\bhow often\b|\bside effect|\bsensitive skin\b|\bhygien/i,
+      /\bdurab|\blast(s)?\b|\bcertif|\bingredient/i,
+    ],
+  },
+  {
+    purpose: "Research",
+    patterns: [
+      /\bhow (do|to|can) i\b|\bhow does\b|\bwhat (is|are|tool|type)\b|\bwhy\b/i,
+      /\blooking for\b|\btreat|\bremove\b|\bsmooth\b|\bprep\b|\broutine/i,
+    ],
+  },
+  {
+    purpose: "Awareness",
+    patterns: [/\bdiscover\b|\bnew to\b|\bnever (heard|tried)\b|\bwhat even is\b/i],
+  },
+];
+
+/**
+ * Best-effort stage for a hint, from its own wording.
+ *
+ * Returns null rather than guessing when nothing matches — the caller then
+ * falls back to the campaign's own purpose and can say so, instead of a
+ * confident-looking label nobody can defend.
+ */
+export function inferPurposeFromHint(hint: string): Purpose | null {
+  for (const { purpose, patterns } of STAGE_SIGNALS) {
+    if (patterns.some((p) => p.test(hint))) return purpose;
+  }
+  return null;
+}

@@ -21,8 +21,8 @@ import type { Verdict } from "./budget-planner";
 import {
   adGroupName,
   campaignName,
+  inferPurposeFromHint,
   purposeForObjective,
-  purposeFromStage,
   type Purpose,
 } from "./naming";
 
@@ -60,30 +60,27 @@ const slug = (s: string) =>
 export function adGroupsFromReport(input: PackInput): AdGroupExportInput[] {
   const hints = input.report.adsReadiness?.contextHints ?? [];
   const brand = input.report.business?.companyName ?? "Campaign";
-  const campaignPurpose = purposeForObjective(input.verdict.objective);
-
-  // Journey stages, when the report produced them, give each ad group a real
-  // funnel position instead of everything defaulting to the campaign purpose.
-  const stages = (input.report.journey ?? [])
-    .map((j) => purposeFromStage(j.stage))
-    .filter((p): p is Purpose => p !== null);
-
-  const name = campaignName({
-    brand,
-    purpose: campaignPurpose,
-    objective: input.verdict.objective,
-    version: 1,
-  });
+  const fallback = purposeForObjective(input.verdict.objective);
 
   return hints.map((h, i) => {
-    const purpose = stages[i % Math.max(stages.length, 1)] ?? campaignPurpose;
+    // The stage comes from what the hint says. Assigning it by position
+    // produced a "Research" campaign containing one ad group of every stage,
+    // and a Decision label on a hint that was merely fifth in the list.
+    const purpose = inferPurposeFromHint(h.hint) ?? fallback;
+
     return {
       qwickAdGroupId: `qag_${i + 1}`,
       externalAdGroupId: null,
       externalCampaignId: null,
-      campaignName: name,
-      // Purpose first, then the shopper job it serves. An ad group named only
-      // after its audience cannot be grouped by funnel stage in a report.
+      // One campaign per decision stage, per the B2C playbook. Ad groups in
+      // different stages belong in different campaigns, because they are
+      // budgeted and judged against different outcomes.
+      campaignName: campaignName({
+        brand,
+        purpose,
+        objective: input.verdict.objective,
+        version: 1,
+      }),
       adGroupName: adGroupName({
         purpose,
         shopperJob: h.audience?.trim() || h.hint.slice(0, 60),
@@ -93,6 +90,11 @@ export function adGroupsFromReport(input: PackInput): AdGroupExportInput[] {
       contextHints: [h.hint],
     };
   });
+}
+
+/** Distinct campaigns the pack will create, in funnel order. */
+export function campaignsInPack(adGroups: readonly AdGroupExportInput[]): string[] {
+  return [...new Set(adGroups.map((g) => g.campaignName))];
 }
 
 export function buildDeploymentPack(input: PackInput): DeploymentPack {
@@ -160,17 +162,33 @@ function buildPlanCsv(input: PackInput, adGroups: AdGroupExportInput[]): string 
     ]),
     [],
     ["Open questions before launch"],
-    ...verdict.warnings.map((w) => [w.severity, w.message]),
+    ...(verdict.warnings.length > 0
+      ? verdict.warnings.map((w) => [w.severity, w.message])
+      : [["none", "No blocking issues were found for this budget and bid."]]),
+    [],
+    ["Campaigns"],
+    ["Campaign name"],
+    ...campaignsInPack(adGroups).map((c) => [c]),
     [],
     ["Ad groups"],
-    ["#", "Ad group", "Context hint", "Max bid", "Campaign"],
+    ["#", "Campaign", "Ad group", "Context hint", "Max bid"],
     ...adGroups.map((g, i) => [
       String(i + 1),
+      g.campaignName,
       g.adGroupName,
       g.contextHints.join(" | "),
       `${currency} ${microsToDecimalString(g.maxBidMicros, 2)}`,
-      g.campaignName,
     ]),
+    [],
+    ["Ad copy"],
+    ...(adCopyRows(report).length > 0
+      ? [["Prompt", "Title", "Body", "CTA", "Destination"], ...adCopyRows(report)]
+      : [
+          [
+            "No ad copy",
+            "The Ads Simulator has not produced copy for this report. Ads must be written before this campaign can run.",
+          ],
+        ]),
     [],
     ["This plan describes what would be uploaded. Nothing has been uploaded or activated."],
   ];
@@ -265,4 +283,20 @@ Modelled on the SEM onboarding checklist: item, why, when.
 - [ ] Export cumulative values, daily values, and export for edit
 - [ ] Import them into Qwick to reconcile what actually applied
 ${verdict.warnings.length > 0 ? `\n## Open warnings\n\n${verdict.warnings.map((w) => `- **${w.severity}** — ${w.message}`).join("\n")}\n` : ""}`;
+}
+
+/**
+ * Ad copy the report already produced, so the client sees the actual ads
+ * rather than a promise that someone will write them. Titles and bodies are
+ * reported at their real length, because the platform limits are 3-50 and 100
+ * and a client should see which ones will need trimming.
+ */
+function adCopyRows(report: PartialReport): string[][] {
+  return (report.adSimulations ?? []).map((s) => [
+    s.query,
+    `${s.ad.headline} (${[...s.ad.headline].length} chars)`,
+    `${s.ad.body} (${[...s.ad.body].length} chars)`,
+    s.ad.cta,
+    s.ad.landingPage,
+  ]);
 }

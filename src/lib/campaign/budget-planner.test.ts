@@ -19,6 +19,7 @@ function input(over: Partial<PlannerInput> = {}): PlannerInput {
     maxBidMicros: null,
     hasActiveStandardConversionEvent: false,
     history: [],
+    historyAnswered: true,
     measuredMentionRate: null,
     probeCount: 0,
     ...over,
@@ -255,5 +256,35 @@ describe("summary line", () => {
     expect(summarize(planCampaign(DERMASURI), "USD", 50 * M)).toMatch(
       /^Clicks · USD 50\.00 lifetime · max bid USD 4\.0[01] · approximately 12 clicks$/,
     );
+  });
+});
+
+describe("an unanswered history question is not a 'no'", () => {
+  it("blocks with a warning when history was never answered", () => {
+    const v = planCampaign(
+      input({ historyAnswered: false, measuredMentionRate: 63, probeCount: 8 }),
+    );
+    const w = v.warnings.find((x) => x.code === "history_unanswered");
+    expect(w?.severity).toBe("blocking");
+    expect(w?.message).toMatch(/read the max CPC on an existing ad group/);
+  });
+
+  it("says plainly that the bid is not based on the account", () => {
+    const v = planCampaign(
+      input({ historyAnswered: false, measuredMentionRate: 63, probeCount: 8 }),
+    );
+    expect(v.bid.rationale).toMatch(/NOT based on what this account pays/);
+  });
+
+  it("marks the basis as unknown rather than implying none", () => {
+    const v = planCampaign(input({ historyAnswered: false }));
+    expect(v.basis).toMatch(/UNKNOWN campaign history/);
+  });
+
+  it("does not warn once the question is answered", () => {
+    const v = planCampaign(
+      input({ historyAnswered: true, measuredMentionRate: 63, probeCount: 8 }),
+    );
+    expect(v.warnings.map((w) => w.code)).not.toContain("history_unanswered");
   });
 });

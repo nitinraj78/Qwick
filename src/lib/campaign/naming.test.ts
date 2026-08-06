@@ -7,6 +7,7 @@ import {
   campaignName,
   parseName,
   purposeForObjective,
+  inferPurposeFromHint,
   purposeFromStage,
   sanitizeSegment,
   validateName,
@@ -145,5 +146,31 @@ describe("validation", () => {
       expect(validateName(adGroupName({ purpose: p, shopperJob: "job" }), "ad group")).toEqual([]);
       expect(validateName(adName({ purpose: p, promise: "promise" }), "ad")).toEqual([]);
     }
+  });
+});
+
+describe("stage is inferred from the hint, not its position", () => {
+  it.each([
+    ["Consumers asking how to prep skin for streak-free self-tanner application", "Research"],
+    ["Users looking for non-chemical treatments to smooth strawberry legs", "Research"],
+    ["Shoppers comparing Korean spa mitts vs Turkish hammam gloves", "Compare"],
+    ["Which exfoliating glove is best for sensitive skin", "Compare"],
+    ["How much do high-quality exfoliation mitts cost", "Decision"],
+    ["Where can I buy authentic Turkish exfoliation gloves with fast shipping", "Decision"],
+    ["Are reusable exfoliating mitts hygienic to use long term", "Evaluate"],
+    ["How often should you replace a plant-based body scrub glove", "Evaluate"],
+  ])("%s -> %s", (hint, expected) => {
+    expect(inferPurposeFromHint(hint)).toBe(expected);
+  });
+
+  it("returns null rather than guessing when nothing matches", () => {
+    expect(inferPurposeFromHint("zzzz qqqq")).toBeNull();
+  });
+
+  it("does not label a hint Decision just because it came fifth", () => {
+    // The exact production defect: this was rendered as "Decision | Sustainable
+    // Beauty Shoppers" purely because of its index.
+    const hint = "Consumers looking for eco-friendly reusable alternatives to disposable loofahs";
+    expect(inferPurposeFromHint(hint)).not.toBe("Decision");
   });
 });
