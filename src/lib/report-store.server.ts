@@ -35,7 +35,9 @@ export async function saveReport(report: Report): Promise<{ slug: string }> {
     url: report.url,
     normalized_url: normalizeUrlKey(report.url),
     company_name: report.business.companyName,
-    score: Math.round(report.score.total),
+    // null when no signal had a measurement behind it. Storing 0 would
+    // read as a measured zero.
+    score: report.score.total === null ? null : Math.round(report.score.total),
     report: report as unknown as Json,
   });
   if (error) throw new Error(error.message);

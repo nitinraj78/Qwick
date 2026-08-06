@@ -72,9 +72,9 @@ function Landing() {
             We tell you how you perform inside AI conversations.
           </h1>
           <p className="mx-auto mt-6 max-w-2xl text-base text-muted-foreground md:text-lg">
-            Paste a website. qwick.ai learns the business, discovers the competitors, asks hundreds
-            of buyer questions to AI assistants, and tells you what to do to become the recommended
-            answer.
+            Paste a website. qwick.ai learns the business, discovers the competitors, sends real
+            buyer questions to AI assistants with no brand context, and measures what they actually
+            say.
           </p>
 
           <form onSubmit={submit} className="mx-auto mt-10 max-w-2xl">
@@ -124,55 +124,28 @@ function Landing() {
         <section className="mt-16 grid gap-6 sm:mt-24 lg:grid-cols-2">
           <div className="panel p-8">
             <div className="label-mono text-primary">The signature metric</div>
-            <div className="mt-4 font-display text-6xl font-bold sm:text-7xl">
-              72<span className="text-2xl text-muted-foreground">/100</span>
-            </div>
-            <div className="mt-6 space-y-3">
-              {[
-                ["AI Visibility", 24],
-                ["Conversation Coverage", 61],
-                ["Competitor Share", 18],
-                ["Brand Recall", 42],
-                ["Authority", 55],
-              ].map(([label, v]) => (
-                <div key={label as string}>
-                  <div className="flex justify-between">
-                    <span className="label-mono">{label}</span>
-                    <span className="font-mono text-sm">{v}%</span>
-                  </div>
-                  <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-secondary">
-                    <div className="h-full bg-primary" style={{ width: `${v}%` }} />
-                  </div>
-                </div>
-              ))}
-            </div>
+            <h3 className="mt-4 font-display text-3xl font-bold">Zero Click Score</h3>
+            <p className="mt-4 text-base leading-relaxed text-muted-foreground">
+              Your score is computed from live probes: neutral category questions sent to an AI
+              assistant with no brand context, then matched for your brand and your competitors.
+              Signals we cannot measure are shown as not measured — we do not fill them in.
+            </p>
+            <p className="mt-4 text-sm text-muted-foreground">
+              There is no sample score here on purpose. A number on this page would not be about
+              your business.
+            </p>
           </div>
           <div className="panel p-8">
             <div className="label-mono text-accent">Context Hints · ChatGPT Ads playbook</div>
             <p className="mt-4 text-lg leading-relaxed">
               The buyer&apos;s question — not their persona, not their cookie — is the targeting
-              signal. qwick.ai turns discovered intent into ready-to-run context hints.
+              signal. qwick.ai turns discovered intent into context hints, each traced back to the
+              customer questions that produced it.
             </p>
-            <div className="mt-6 space-y-3">
-              {[
-                ["Founders trying to raise their first round", 5],
-                ["Revenue leaders looking to improve forecasting", 4],
-                ["Founders preparing pitch decks", 5],
-              ].map(([hint, stars]) => (
-                <div
-                  key={hint as string}
-                  className="flex items-center justify-between gap-4 rounded-lg border border-border bg-surface-2 p-4"
-                >
-                  <span className="text-sm">{hint}</span>
-                  <span className="font-mono text-sm text-primary">
-                    {"★".repeat(stars as number)}
-                    <span className="text-muted-foreground">
-                      {"☆".repeat(5 - (stars as number))}
-                    </span>
-                  </span>
-                </div>
-              ))}
-            </div>
+            <p className="mt-4 text-sm text-muted-foreground">
+              Hints are recommendations, and are labelled as such. Run the analysis to see the ones
+              derived from your own site and your own measured conversations.
+            </p>
           </div>
         </section>
 

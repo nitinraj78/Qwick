@@ -3,7 +3,8 @@ import { useMutation } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { simulateAdPlacement } from "@/lib/analyze.functions";
 import { adContextFromReport, type AdSimulation, type PartialReport } from "@/lib/report-types";
-import { Meter, Panel } from "./primitives";
+import { Panel } from "./primitives";
+import { UNMEASURABLE } from "@/lib/report/evidence-gate";
 
 function ScorePill({ value }: { value: number }) {
   const v = Math.max(0, Math.min(100, Math.round(value)));
@@ -50,9 +51,8 @@ function SimulationBody({
   optimizing: boolean;
   optimized: AdSimulation | null;
 }) {
-  const delta = optimized
-    ? Math.round(optimized.scores.visibility) - Math.round(sim.scores.visibility)
-    : 0;
+  // No delta. There is no score to compare, because an ad that has never run
+  // has no delivery data behind it.
 
   return (
     <div className="grid gap-6 lg:grid-cols-[1.15fr_1fr]">
@@ -71,9 +71,7 @@ function SimulationBody({
 
         {optimized ? (
           <div className="space-y-2">
-            <div className="label-mono text-primary">
-              Optimized variation {delta >= 0 ? `+${delta}` : delta} visibility
-            </div>
+            <div className="label-mono text-primary">Optimized variation</div>
             <AdCard sim={optimized} label="optimized" />
           </div>
         ) : null}
@@ -89,23 +87,11 @@ function SimulationBody({
 
       <div className="space-y-4">
         <div className="rounded-xl border border-border bg-surface-2 p-5">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <div className="label-mono">Ad scorecard</div>
-              <p className="mt-1.5 text-sm text-muted-foreground">{(optimized ?? sim).verdict}</p>
-            </div>
-            <ScorePill value={(optimized ?? sim).scores.visibility} />
-          </div>
-          <div className="mt-5 space-y-3.5">
-            <Meter label="Relevance" value={(optimized ?? sim).scores.relevance} />
-            <Meter label="Context Match" value={(optimized ?? sim).scores.contextMatch} />
-            <Meter label="Headline" value={(optimized ?? sim).scores.headlineStrength} />
-            <Meter label="CTA" value={(optimized ?? sim).scores.ctaStrength} />
-            <Meter
-              label="Landing Page Alignment"
-              value={(optimized ?? sim).scores.landingPageAlignment}
-            />
-          </div>
+          <div className="label-mono">Why this placement</div>
+          <p className="mt-1.5 text-sm text-muted-foreground">{(optimized ?? sim).verdict}</p>
+          <p className="mt-4 border-t border-border pt-3 text-xs leading-relaxed text-muted-foreground">
+            {UNMEASURABLE.adPerformanceScore}
+          </p>
         </div>
 
         <div className="rounded-xl border border-border bg-surface-2 p-5">
@@ -117,20 +103,11 @@ function SimulationBody({
           </ul>
         </div>
 
-        <div className="rounded-xl border border-border bg-surface-2 p-5">
-          <div className="label-mono">Competing for this prompt</div>
-          <div className="mt-3 space-y-3">
-            {sim.competitorAds.map((c) => (
-              <div key={c.competitor} className="rounded-lg border border-border bg-surface p-4">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="font-display text-sm font-semibold">{c.competitor}</span>
-                  <span className="label-mono">{c.cta}</span>
-                </div>
-                <p className="mt-1.5 text-sm">{c.headline}</p>
-                <p className="mt-1 text-xs text-muted-foreground">{c.whyItWins}</p>
-              </div>
-            ))}
-          </div>
+        <div className="rounded-xl border border-dashed border-border bg-surface-2 p-5">
+          <div className="label-mono text-muted-foreground">Competing for this prompt</div>
+          <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+            {UNMEASURABLE.competitorAdCreative}
+          </p>
         </div>
       </div>
     </div>
@@ -178,7 +155,7 @@ export function AdSimulator({ report }: { report: PartialReport }) {
     <Panel
       agent="Agent 10"
       title="AI Ads Simulator"
-      subtitle="Preview your sponsored placement inside an AI answer — before you spend a rupee"
+      subtitle="Preview your sponsored placement inside an AI answer — before you spend anything"
     >
       <div className="flex flex-wrap gap-2">
         {sims.map((s, i) => (
