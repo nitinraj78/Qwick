@@ -1,0 +1,227 @@
+/**
+ * Campaign deployment pack.
+ *
+ * Three artifacts, because they have three different readers:
+ *   1. campaign-plan.csv  — the client. What will run, and the evidence behind
+ *      each ad group, so they can question it before money moves.
+ *   2. ad-groups.csv      — Ads Manager. The supplied template, exactly.
+ *   3. upload-checklist.md— the operator. Everything the CSV cannot carry,
+ *      in the order Ads Manager asks for it, ending with measurement.
+ *
+ * The pack is deliberately honest about its own limits: the supplied template
+ * is ad groups only, so the checklist is not a nicety, it is the other half of
+ * the campaign.
+ */
+
+import type { PartialReport } from "@/lib/report-types";
+import { exportAdGroupCsv, type AdGroupExportInput } from "@/lib/export/adgroup-csv-adapter";
+import { serializeCsv } from "@/lib/export/csv";
+import { microsToDecimalString } from "@/lib/platform/openai-ads-facts";
+import type { Verdict } from "./budget-planner";
+
+export type PackInput = {
+  report: PartialReport;
+  verdict: Verdict;
+  budgetMicros: number;
+  currency: string;
+};
+
+export type DeploymentPack = {
+  adGroupCount: number;
+  exportable: boolean;
+  blockedReason: string | null;
+  planCsv: string;
+  planFileName: string;
+  adGroupCsv: string;
+  adGroupFileName: string;
+  checklist: string;
+  checklistFileName: string;
+};
+
+const slug = (s: string) =>
+  s
+    .replace(/[^a-zA-Z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .toLowerCase()
+    .slice(0, 40) || "campaign";
+
+/**
+ * One ad group per approved context hint cluster. The hint carries the
+ * situation; the audience label names the shopper job. This is the B2C deck's
+ * rule — one ad group, one shopper job — applied to what the report measured.
+ */
+export function adGroupsFromReport(input: PackInput): AdGroupExportInput[] {
+  const hints = input.report.adsReadiness?.contextHints ?? [];
+  const campaignName = `${input.report.business?.companyName ?? "Campaign"} — ${
+    input.verdict.objective === "impressions"
+      ? "Reach"
+      : input.verdict.objective === "clicks"
+        ? "Clicks"
+        : "Conversions"
+  }`;
+
+  return hints.map((h, i) => ({
+    qwickAdGroupId: `qag_${i + 1}`,
+    externalAdGroupId: null,
+    externalCampaignId: null,
+    campaignName,
+    adGroupName: h.audience?.trim() || h.hint.slice(0, 60),
+    maxBidMicros: input.verdict.bid.maxBidMicros,
+    currency: input.currency,
+    contextHints: [h.hint],
+  }));
+}
+
+export function buildDeploymentPack(input: PackInput): DeploymentPack {
+  const adGroups = adGroupsFromReport(input);
+  const name = slug(input.report.business?.companyName ?? "campaign");
+
+  const csv = exportAdGroupCsv(adGroups, { mode: "create" });
+  const errors = csv.issues.filter((i) => i.severity === "error");
+
+  let blockedReason: string | null = null;
+  if (adGroups.length === 0) {
+    blockedReason =
+      "No approved context hints yet, so there are no ad groups to build. Run the analysis and approve the hints first.";
+  } else if (errors.length > 0) {
+    blockedReason = `The export did not validate: ${errors[0]!.message}`;
+  }
+
+  return {
+    adGroupCount: adGroups.length,
+    exportable: blockedReason === null && csv.downloadable,
+    blockedReason,
+    planCsv: buildPlanCsv(input, adGroups),
+    planFileName: `${name}-campaign-plan.csv`,
+    adGroupCsv: csv.csv,
+    adGroupFileName: `${name}-ad-groups.csv`,
+    checklist: buildChecklist(input, adGroups),
+    checklistFileName: `${name}-upload-checklist.md`,
+  };
+}
+
+/** The client-facing sheet. Opens in Excel or Sheets. */
+function buildPlanCsv(input: PackInput, adGroups: AdGroupExportInput[]): string {
+  const { report, verdict, currency, budgetMicros } = input;
+  const objective =
+    verdict.objective === "impressions"
+      ? "Reach"
+      : verdict.objective === "clicks"
+        ? "Clicks"
+        : "Conversions";
+
+  const rows: string[][] = [
+    ["Qwick campaign plan"],
+    ["Business", report.business?.companyName ?? ""],
+    ["Website", report.url ?? ""],
+    ["Objective", objective],
+    ["Lifetime budget", `${currency} ${microsToDecimalString(budgetMicros, 2)}`],
+    ["Max bid", `${currency} ${microsToDecimalString(verdict.bid.maxBidMicros, 2)}`],
+    ["Expected volume", `~${verdict.bid.estimatedUnits} ${verdict.bid.unit}`],
+    ["Bid basis", verdict.bid.rationale],
+    ["Recommendation basis", verdict.basis],
+    [
+      "Measured mention rate",
+      report.probeCount
+        ? `${report.mentionRate}% across ${report.probeCount} live probes`
+        : "not measured",
+    ],
+    [],
+    ["Why this objective"],
+    ...verdict.reasoning.map((r) => ["", r]),
+    [],
+    ["Ruled out"],
+    ...verdict.ruledOut.map((r) => [
+      r.objective === "impressions" ? "Reach" : "Conversions",
+      r.reason,
+    ]),
+    [],
+    ["Open questions before launch"],
+    ...verdict.warnings.map((w) => [w.severity, w.message]),
+    [],
+    ["Ad groups"],
+    ["#", "Ad group", "Context hint", "Max bid", "Campaign"],
+    ...adGroups.map((g, i) => [
+      String(i + 1),
+      g.adGroupName,
+      g.contextHints.join(" | "),
+      `${currency} ${microsToDecimalString(g.maxBidMicros, 2)}`,
+      g.campaignName,
+    ]),
+    [],
+    ["This plan describes what would be uploaded. Nothing has been uploaded or activated."],
+  ];
+
+  return serializeCsv(rows);
+}
+
+function buildChecklist(input: PackInput, adGroups: AdGroupExportInput[]): string {
+  const { verdict, currency, budgetMicros, report } = input;
+  const objective =
+    verdict.objective === "impressions"
+      ? "Reach"
+      : verdict.objective === "clicks"
+        ? "Clicks"
+        : "Conversions";
+  const bid = `${currency} ${microsToDecimalString(verdict.bid.maxBidMicros, 2)}`;
+
+  return `# Upload checklist — ${report.business?.companyName ?? "campaign"}
+
+Downloading is not uploading. Uploading is not activation. Work down this list
+in Ads Manager, then confirm in Qwick that it is live.
+
+## 1. Create the campaign (Ads Manager → Create → Create campaign)
+
+The supplied ad-group CSV carries no campaign fields, so these are typed once by hand.
+
+- [ ] Campaign name — at least 3 characters
+- [ ] Campaign type — Standard
+- [ ] Objective — **${objective}**
+- [ ] Lifetime budget — **${currency} ${microsToDecimalString(budgetMicros, 2)}**
+- [ ] Start and end date
+- [ ] Locations
+${verdict.objective === "conversions" ? "- [ ] Conversion event — exactly one active standard event\n" : ""}
+## 2. Upload the ad groups (Create → Upload bulk)
+
+- [ ] Upload \`ad-groups.csv\` — ${adGroups.length} row${adGroups.length === 1 ? "" : "s"}
+- [ ] Confirm every row imported; the file is not proof that it applied
+- [ ] Set **Manual: Max CPC** to ${bid} if the import did not carry it
+- [ ] Check the context hints landed as separate hints, not one run-on string
+
+## 3. Create the ads (Create → Create ad)
+
+Also not in the CSV. One ad per ad group.
+
+- [ ] Ad name — organisational only, never shown to a shopper
+- [ ] Title — 3 to 50 characters
+- [ ] Description — 100 characters maximum; the form warns copy may be truncated
+- [ ] Link — resolves, and matches the promise in the title
+- [ ] Image — the actual product
+- [ ] Landing page query parameters — only \`{campaign_id}\`, \`{ad_group_id}\`, \`{ad_id}\`, \`{ad_account_id}\`, \`{oppref}\`
+- [ ] Every price, award and claim in the copy is evidenced on the site
+
+## 4. Measurement — do this before you unpause
+
+A campaign you cannot measure is a campaign you cannot learn from, and at this
+budget learning is the entire return.
+
+- [ ] Ads Manager → Tools → Conversions → create a data source
+- [ ] Create a conversion event
+- [ ] Implement and log the event, then confirm it fires on a real order
+- [ ] Link the event to the campaign
+- [ ] If browser and server events both fire, confirm they deduplicate
+- [ ] Agree the UTM or query-parameter scheme so clicks are attributable
+${verdict.objective !== "conversions" ? "\n> Conversions is unavailable until this section is done. Once the event is firing, re-run this planner and the objective may change.\n" : ""}
+## 5. Before you unpause
+
+- [ ] Billing is current — Ads Manager → Billing
+- [ ] Currency and timezone match this plan (${currency})
+- [ ] Every object is still **paused**
+- [ ] The client has seen \`campaign-plan.csv\` and their questions are answered
+
+## 6. After it runs
+
+- [ ] Export cumulative values, daily values, and export for edit
+- [ ] Import them into Qwick to reconcile what actually applied
+${verdict.warnings.length > 0 ? `\n## Open warnings\n\n${verdict.warnings.map((w) => `- **${w.severity}** — ${w.message}`).join("\n")}\n` : ""}`;
+}

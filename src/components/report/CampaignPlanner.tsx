@@ -1,0 +1,299 @@
+import { useMemo, useState } from "react";
+import type { PartialReport } from "@/lib/report-types";
+import { planCampaign, summarize, type CampaignHistory } from "@/lib/campaign/budget-planner";
+import { buildDeploymentPack } from "@/lib/campaign/deployment-pack";
+import { Panel } from "./primitives";
+
+const M = 1_000_000;
+
+function toMicros(value: string): number {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * M) : 0;
+}
+
+function download(name: string, body: string, type: string) {
+  const url = URL.createObjectURL(new Blob([body], { type }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+const field =
+  "h-11 w-full rounded-lg border border-input bg-surface px-3 font-mono text-sm outline-none focus:border-primary";
+
+export function CampaignPlanner({ report }: { report: PartialReport }) {
+  const [budget, setBudget] = useState("50");
+  const [currency, setCurrency] = useState("USD");
+  const [bid, setBid] = useState("");
+  const [hasEvent, setHasEvent] = useState(false);
+  const [ranBefore, setRanBefore] = useState(false);
+  const [history, setHistory] = useState<{ spend: string; clicks: string; conversions: string }[]>([
+    { spend: "", clicks: "", conversions: "" },
+  ]);
+
+  const verdict = useMemo(() => {
+    const parsed: CampaignHistory[] = ranBefore
+      ? history
+          .filter((h) => h.spend.trim() !== "")
+          .map((h, i) => ({
+            label: `Past campaign ${i + 1}`,
+            objective: "clicks" as const,
+            spendMicros: toMicros(h.spend),
+            impressions: null,
+            clicks: h.clicks.trim() === "" ? null : Number(h.clicks),
+            conversions: h.conversions.trim() === "" ? null : Number(h.conversions),
+          }))
+      : [];
+
+    return planCampaign({
+      budgetMicros: toMicros(budget),
+      currency: currency.toUpperCase().slice(0, 3) || "USD",
+      maxBidMicros: bid.trim() === "" ? null : toMicros(bid),
+      hasActiveStandardConversionEvent: hasEvent,
+      history: parsed,
+      measuredMentionRate: report.mentionRate ?? null,
+      probeCount: report.probeCount ?? 0,
+    });
+  }, [budget, currency, bid, hasEvent, ranBefore, history, report]);
+
+  const pack = useMemo(
+    () =>
+      buildDeploymentPack({
+        report,
+        verdict,
+        budgetMicros: toMicros(budget),
+        currency: currency.toUpperCase().slice(0, 3) || "USD",
+      }),
+    [report, verdict, budget, currency],
+  );
+
+  const objectiveLabel =
+    verdict.objective === "impressions"
+      ? "Reach"
+      : verdict.objective === "clicks"
+        ? "Clicks"
+        : "Conversions";
+
+  return (
+    <Panel
+      agent="Campaign planner"
+      title="What should this budget buy?"
+      subtitle="Enter your budget and anything you have run before. The recommendation is computed from your own numbers and the measured probes — no industry benchmarks."
+    >
+      <div className="grid gap-6 lg:grid-cols-[1fr_1.2fr]">
+        {/* ---------------- inputs ---------------- */}
+        <div className="space-y-5">
+          <div className="grid grid-cols-[1fr_90px] gap-3">
+            <label className="block">
+              <span className="label-mono">Lifetime budget</span>
+              <input
+                className={`${field} mt-2`}
+                value={budget}
+                onChange={(e) => setBudget(e.target.value)}
+                inputMode="decimal"
+                aria-label="Lifetime budget"
+              />
+            </label>
+            <label className="block">
+              <span className="label-mono">Currency</span>
+              <input
+                className={`${field} mt-2`}
+                value={currency}
+                onChange={(e) => setCurrency(e.target.value)}
+                aria-label="Currency"
+              />
+            </label>
+          </div>
+
+          <label className="block">
+            <span className="label-mono">Max bid — leave blank and we size it</span>
+            <input
+              className={`${field} mt-2`}
+              value={bid}
+              onChange={(e) => setBid(e.target.value)}
+              placeholder="auto"
+              inputMode="decimal"
+              aria-label="Max bid"
+            />
+          </label>
+
+          <label className="flex items-start gap-3 rounded-lg border border-border bg-surface-2 p-4">
+            <input
+              type="checkbox"
+              checked={hasEvent}
+              onChange={(e) => setHasEvent(e.target.checked)}
+              className="mt-1 size-4 accent-[var(--color-primary)]"
+            />
+            <span className="text-sm">
+              A conversion event is active and firing
+              <span className="mt-1 block text-xs text-muted-foreground">
+                Ads Manager → Tools → Conversions. Without one, a conversion campaign cannot be
+                created.
+              </span>
+            </span>
+          </label>
+
+          <label className="flex items-start gap-3 rounded-lg border border-border bg-surface-2 p-4">
+            <input
+              type="checkbox"
+              checked={ranBefore}
+              onChange={(e) => setRanBefore(e.target.checked)}
+              className="mt-1 size-4 accent-[var(--color-primary)]"
+            />
+            <span className="text-sm">
+              I have run campaigns before
+              <span className="mt-1 block text-xs text-muted-foreground">
+                Past spend and clicks let us set the bid from what you actually paid, instead of a
+                guess.
+              </span>
+            </span>
+          </label>
+
+          {ranBefore ? (
+            <div className="space-y-3 rounded-lg border border-border bg-surface-2 p-4">
+              <div className="label-mono">Past campaigns</div>
+              {history.map((h, i) => (
+                <div key={i} className="grid grid-cols-3 gap-2">
+                  {(["spend", "clicks", "conversions"] as const).map((k) => (
+                    <input
+                      key={k}
+                      className="h-10 rounded-md border border-input bg-surface px-2 font-mono text-xs outline-none focus:border-primary"
+                      placeholder={k}
+                      aria-label={`Past campaign ${i + 1} ${k}`}
+                      value={h[k]}
+                      onChange={(e) =>
+                        setHistory((rows) =>
+                          rows.map((r, j) => (j === i ? { ...r, [k]: e.target.value } : r)),
+                        )
+                      }
+                    />
+                  ))}
+                </div>
+              ))}
+              <button
+                onClick={() =>
+                  setHistory((r) => [...r, { spend: "", clicks: "", conversions: "" }])
+                }
+                className="h-9 rounded-lg border border-border px-4 font-display text-xs font-semibold hover:border-primary hover:text-primary"
+              >
+                Add a campaign
+              </button>
+            </div>
+          ) : null}
+        </div>
+
+        {/* ---------------- verdict ---------------- */}
+        <div className="space-y-4">
+          <div className="rounded-xl border border-primary/30 bg-primary/10 p-5">
+            <div className="label-mono text-primary">Recommended objective</div>
+            <div className="mt-1 font-display text-3xl font-bold text-primary">
+              {objectiveLabel}
+            </div>
+            <p className="mt-2 font-mono text-sm">
+              {summarize(verdict, currency.toUpperCase().slice(0, 3) || "USD", toMicros(budget))}
+            </p>
+            <p className="mt-3 text-xs text-muted-foreground">{verdict.bid.rationale}</p>
+          </div>
+
+          {verdict.reasoning.length > 0 ? (
+            <div className="rounded-xl border border-border bg-surface-2 p-5">
+              <div className="label-mono">Why</div>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                {verdict.reasoning.map((r) => (
+                  <li key={r}>· {r}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          {verdict.ruledOut.length > 0 ? (
+            <div className="rounded-xl border border-border bg-surface-2 p-5">
+              <div className="label-mono">Ruled out</div>
+              <ul className="mt-3 space-y-3 text-sm text-muted-foreground">
+                {verdict.ruledOut.map((r) => (
+                  <li key={r.objective}>
+                    <span className="font-display font-semibold text-foreground">
+                      {r.objective === "impressions" ? "Reach" : "Conversions"}
+                    </span>
+                    <br />
+                    {r.reason}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          {verdict.warnings.map((w) => (
+            <div
+              key={w.code}
+              className={`rounded-xl border p-5 ${
+                w.severity === "high"
+                  ? "border-accent/40 bg-accent/10"
+                  : "border-border bg-surface-2"
+              }`}
+            >
+              <div className="label-mono text-accent">
+                {w.severity} · {w.code}
+              </div>
+              <p className="mt-2 text-sm">{w.message}</p>
+            </div>
+          ))}
+
+          <p className="text-xs leading-relaxed text-muted-foreground">{verdict.basis}</p>
+
+          {/* ---------------- download ---------------- */}
+          <div className="rounded-xl border border-border bg-surface p-5">
+            <div className="label-mono text-primary">Campaign deployment pack</div>
+            <p className="mt-2 text-sm text-muted-foreground">
+              {pack.adGroupCount} ad group{pack.adGroupCount === 1 ? "" : "s"} built from your
+              approved clusters. Send the plan to your client, then upload the CSV in Ads Manager
+              and work down the checklist.
+            </p>
+
+            {!pack.exportable ? (
+              <p className="mt-3 rounded-lg border border-accent/40 bg-accent/10 p-3 text-xs">
+                {pack.blockedReason}
+              </p>
+            ) : null}
+
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button
+                disabled={!pack.exportable}
+                onClick={() => download(pack.planFileName, pack.planCsv, "text/csv;charset=utf-8")}
+                className="h-10 rounded-lg bg-primary px-4 font-display text-sm font-semibold text-primary-foreground disabled:opacity-40"
+              >
+                Download campaign plan
+              </button>
+              <button
+                disabled={!pack.exportable}
+                onClick={() =>
+                  download(pack.adGroupFileName, pack.adGroupCsv, "text/csv;charset=utf-8")
+                }
+                className="h-10 rounded-lg border border-border px-4 font-display text-sm font-semibold hover:border-primary hover:text-primary disabled:opacity-40"
+              >
+                Download ad-group CSV
+              </button>
+              <button
+                onClick={() =>
+                  download(pack.checklistFileName, pack.checklist, "text/markdown;charset=utf-8")
+                }
+                className="h-10 rounded-lg border border-border px-4 font-display text-sm font-semibold hover:border-primary hover:text-primary"
+              >
+                Download upload checklist
+              </button>
+            </div>
+
+            <p className="mt-4 border-t border-border pt-3 text-xs leading-relaxed text-muted-foreground">
+              The ad-group CSV carries ad groups only — the supplied template has no campaign
+              budget, objective, schedule or geography, and no ad title, body, URL or image. Those
+              are in the checklist as manual steps. Downloading is not uploading, and uploading is
+              not activation.
+            </p>
+          </div>
+        </div>
+      </div>
+    </Panel>
+  );
+}

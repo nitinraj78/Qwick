@@ -2,6 +2,7 @@ import type { PartialReport } from "@/lib/report-types";
 import { Chip, Field, Meter, NotEnoughData, NotMeasured, Panel, Stars } from "./primitives";
 import { UNMEASURABLE } from "@/lib/report/evidence-gate";
 import { AdSimulator } from "./AdSimulator";
+import { CampaignPlanner } from "./CampaignPlanner";
 
 // Locale-independent grouping so SSR and client markup always match.
 function groupNumber(n: number) {
@@ -481,6 +482,9 @@ export function ReportView({ report }: { report: PartialReport }) {
           </div>
         </Panel>
       )}
+
+      {/* The report ends in an action, not a wall of findings. */}
+      <CampaignPlanner report={report} />
     </div>
   );
 }
