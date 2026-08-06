@@ -34,3 +34,27 @@ Then `diff <(jq -S .checks /tmp/main.json) <(jq -S .checks /tmp/branch.json)`.
 Also: always use `--strictPort`. A stale dev server from an earlier crashed run
 will happily answer on a port Vite then silently vacates, which produces results
 from the wrong codebase.
+
+## results-import.py — browser evidence for the "Did it work" screen
+
+Every earlier UI slice shipped on a typecheck, because `ReportView` only mounts
+once a real report exists and that needs credentials the sandbox lacks. The
+harness under `tests/e2e/harness/` fixes that: it mounts a single component
+against the real stylesheet with plain Vite — no TanStack Start, no Nitro, no
+server entry — so a browser can be pointed at it.
+
+```
+npx vite --config tests/e2e/harness/vite.config.ts --port 5199 --strictPort &
+python3 tests/e2e/results-import.py
+```
+
+`--strictPort` is not optional. A dev server left running on a vacated port
+answers happily and you test the wrong build; that has already cost this
+project once.
+
+Two traps this file already accounts for:
+
+- `inner_text` returns CSS-transformed text, so a label styled uppercase comes
+  back uppercase whatever the source says. Compare case-insensitively.
+- Assertions must be checked against a deliberate break. Each one here was
+  confirmed to fail when the behaviour it names is removed.

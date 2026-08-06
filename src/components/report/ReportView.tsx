@@ -4,6 +4,7 @@ import { Chip, Field, Meter, NotEnoughData, NotMeasured, Panel, Stars } from "./
 import { UNMEASURABLE } from "@/lib/report/evidence-gate";
 import { AdSimulator } from "./AdSimulator";
 import { CampaignPlanner } from "./CampaignPlanner";
+import { ResultsImport } from "./ResultsImport";
 
 // Locale-independent grouping so SSR and client markup always match.
 function groupNumber(n: number) {
@@ -562,13 +563,7 @@ export function ReportView({ report }: { report: PartialReport }) {
         </div>
       ) : null}
 
-      {screen === "results" ? (
-        <NotEnoughData
-          title="Did it work"
-          reason="This campaign has not run yet, so there is nothing to report. Once it has, import the Ads Manager exports — cumulative values, daily values and export for edit — and this screen shows what the spend actually bought, reconciled against the platform rather than against our own file."
-          unlocks="Upload the campaign, confirm it is live, then bring the exports back here."
-        />
-      ) : null}
+      {screen === "results" ? <ResultsImport /> : null}
     </div>
   );
 }
