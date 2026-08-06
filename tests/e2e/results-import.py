@@ -42,6 +42,22 @@ NO_CONVERSION_COLUMN = (
     "c_1,ag_1,Awareness|Rough skin,10000,200,800.00\r\n"
 )
 
+# The owner's real campaign export, byte for byte.
+REAL_CAMPAIGN = (
+    "campaign_id,campaign_name,campaign_status,impressions,clicks,conversions,spend,ctr,cpc,cpm,"
+    "budget_amount,budget_type,start_time,end_time,created_at\r\n"
+    '"cmpn_6a69472b9e3c8195bd10d58055f170d1","Campaign 1 Test","paused","5703","58","0","210.86",'
+    '"0.0102","3.64","36.97","50.00","daily","2026-07-29T00:14:11Z","","2026-07-29T00:19:55Z"\r\n'
+)
+
+FOR_EDIT = (
+    "ad_group_id,campaign_id,campaign_name,adgroup_name,max_bid,context_hints\r\n"
+    'ag_1,cmpn_6a69472b9e3c8195bd10d58055f170d1,Campaign 1 Test,Awareness|KP on arms,4.00,'
+    '"bumps on the back of my arms"\r\n'
+    'ag_2,cmpn_6a69472b9e3c8195bd10d58055f170d1,Campaign 1 Test,Decision|Where to buy,4.00,'
+    '"where can I buy a keratosis mitt"\r\n'
+)
+
 results = []
 
 
@@ -116,6 +132,30 @@ def main():
         check("distinguishes unmeasured from zero conversions",
               "no conversion column" in t or "not measured" in t)
         check("blocks on missing measurement", "stops everything else" in t)
+
+        # --- the owner's own campaign, and the file it can hand back.
+        upload(page, REAL_CAMPAIGN, "campaigns.csv")
+        page.get_by_label("Avg order value").fill("20")
+        page.get_by_label("Gross margin %").fill("40")
+        page.get_by_label("Site conv. rate %").fill("3")
+        page.wait_for_timeout(400)
+        t = text(page)
+        check("reads campaign_status, not just status", "not_serving" not in t)
+        check("refuses to blame the page for 0 of 58", "not yet evidence of anything" in t)
+        check("quotes the expected order count", "1.7 orders" in t)
+        check("offers the change list", "download the change list" in t)
+        check("explains why a report cannot be uploaded back",
+              "calculated by the platform" in t)
+        check("asks for the export-for-edit file", "choose your export for edit" in t)
+
+        # dropping the for-edit file produces a real diff and a download
+        page.set_input_files('input[aria-label="Export for edit"]',
+                             (lambda p: (open(p, "w", newline="").write(FOR_EDIT), p)[1])(
+                                 os.path.join(tempfile.mkdtemp(), "for-edit.csv")))
+        page.wait_for_timeout(400)
+        t = text(page)
+        check("shows a before/after diff", "4.00" in t and "0.24" in t)
+        check("offers the updated ad-group file", "download the updated ad-group file" in t)
 
         check("no console errors", not errors, "; ".join(errors[:3]))
         browser.close()

@@ -64,7 +64,21 @@ const FIELDS: { key: keyof ImportedRow; aliases: string[] }[] = [
   { key: "spendMicros", aliases: ["spend", "cost", "amount_spent"] },
   { key: "conversions", aliases: ["conversions", "conv"] },
   { key: "revenueMicros", aliases: ["revenue", "conversion_value", "value"] },
-  { key: "platformStatus", aliases: ["status", "delivery_status", "delivery"] },
+  {
+    key: "platformStatus",
+    // A real campaign export from the owner's account names this column
+    // `campaign_status`, not `status`. Missing it silently produced a
+    // "no delivery status in this export" note on a file that had one.
+    aliases: [
+      "status",
+      "campaign_status",
+      "ad_group_status",
+      "adgroup_status",
+      "ad_status",
+      "delivery_status",
+      "delivery",
+    ],
+  },
 ];
 
 function num(v: string | undefined): number | null {

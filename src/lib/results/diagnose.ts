@@ -45,6 +45,12 @@ export const MIN_IMPRESSIONS_FOR_CTR = 500;
 export const MIN_CLICKS_FOR_A_VERDICT = 100;
 /** Fewer entities than this and an in-account comparison is meaningless. */
 export const MIN_ENTITIES_TO_COMPARE = 3;
+/**
+ * Zero conversions only means something once enough orders were *expected*.
+ * Below three expected orders, seeing none is ordinary variance, not a fault:
+ * at a 3% site rate that is roughly a one-in-six outcome with nothing wrong.
+ */
+export const MIN_EXPECTED_CONVERSIONS = 3;
 
 export function confidenceFromClicks(clicks: number): Confidence {
   if (clicks < MIN_CLICKS_TO_LEARN) return "insufficient_data";
@@ -95,10 +101,35 @@ export type Diagnosis = {
   confidence: Confidence;
 };
 
+/** Where a proposed value can legitimately be applied. */
+export type ApplyTarget =
+  /** The verified six-column ad-group template Qwick can rewrite and hand back. */
+  | "ad_group_csv"
+  /** No verified upload template carries this field. The user changes it by hand. */
+  | "ads_manager";
+
+export type ProposedField = {
+  /** Canonical field path, e.g. `ad_group.max_bid`. */
+  field: string;
+  /** Null when the source export does not carry the field at all. */
+  current: string | null;
+  /** Why `current` is null, so a blank never reads as "currently empty". */
+  currentNote?: string;
+  proposed: string;
+  appliesIn: ApplyTarget;
+};
+
 export type Recommendation = {
   id: string;
   diagnosisId: string;
   entity: EntityKey;
+  /**
+   * Concrete before/after values, present only where a number can actually be
+   * computed. A recommendation to rewrite ad copy has none, because Qwick does
+   * not write ads — and inventing a target value to fill the column would be
+   * exactly the fabrication this system exists to refuse.
+   */
+  proposedFields?: ProposedField[];
   /** The exact change, specific enough to carry out. */
   action: string;
   /** Objects and fields that would change. */
@@ -423,8 +454,17 @@ export function diagnose(input: DiagnoseInput): DiagnosisReport {
         confidence: totals.clicks >= 10 ? "actionable" : "signal_emerging",
       },
       {
+        proposedFields: [
+          {
+            field: "ad_group.max_bid",
+            current: null,
+            currentNote: `This export reports what a click cost, not what you bid. The cheapest observed cost per click was ${microsToDecimalString(cheapest)}.`,
+            proposed: microsToDecimalString(breakEven),
+            appliesIn: "ad_group_csv",
+          },
+        ],
         action:
-          "Stop optimising the campaign and change the economics: raise average order value (bundle, larger size, subscription), improve the site conversion rate, or switch to a reach objective and stop paying per click at all.",
+          "Stop optimising the campaign and change the economics: raise average order value (bundle, larger size, subscription), improve the site conversion rate, or switch to a reach objective and stop paying per click at all. If you want to test rather than assume, set the bid to break-even and see whether it delivers at all \u2014 if it will not, that is the answer.",
         affects: ["campaign.bidding_type", "landing_destination", "ad.price_text"],
         expectedDirection:
           "No bid, hint or creative change closes a gap this size. The lever is on the business side of the click.",
@@ -476,28 +516,53 @@ export function diagnose(input: DiagnoseInput): DiagnosisReport {
     }
 
     // Clicked, but nothing happened after the click.
+    //
+    // The trap here is treating zero conversions as proof of a broken page.
+    // At a 3% site conversion rate, 58 clicks are expected to produce fewer
+    // than two orders, and seeing none happens roughly one time in six with
+    // nothing wrong at all. So when the client's own conversion rate is known
+    // and the expected count is small, this is reported as a sample too thin
+    // to conclude from — not as a fault.
     if (!unmeasured && e.clicks >= MIN_CLICKS_TO_LEARN && e.conversions === 0) {
+      const siteRate = input.economics?.conversionRate ?? null;
+      const expected = siteRate === null ? null : e.clicks * siteRate;
+      const chanceOfNone = siteRate === null ? null : Math.pow(1 - siteRate, e.clicks);
+      const thin = expected !== null && expected < MIN_EXPECTED_CONVERSIONS;
+
       push(
         {
           id: `no_conversions_${e.entity.id}`,
           entity: e.entity,
-          symptom: `${name(e.entity)} bought ${e.clicks} clicks and produced no conversions.`,
-          evidence: `${e.clicks} clicks, ${microsToDecimalString(e.spendMicros)} spent, 0 conversions.`,
-          likelyMechanism:
-            "Likely cause: what the card promised is not what the landing page delivers, the price or shipping surprises on arrival, or the conversion event is firing on the wrong page. This file cannot tell them apart.",
-          howToVerify:
-            "Click the ad's own destination URL and compare the headline, price and product against the card. Then check the conversion event fires on that path.",
-          severity: "costly",
-          confidence: confidenceFromClicks(e.clicks),
+          symptom: thin
+            ? `${name(e.entity)} has no conversions yet — and that is not yet evidence of anything.`
+            : `${name(e.entity)} bought ${e.clicks} clicks and produced no conversions.`,
+          evidence: thin
+            ? `${e.clicks} clicks, ${microsToDecimalString(e.spendMicros)} spent, 0 conversions. At your own ${(siteRate! * 100).toFixed(1)}% site conversion rate those clicks were only expected to produce ${expected!.toFixed(1)} orders, and getting none has about a ${Math.round(chanceOfNone! * 100)}% chance even if every part of this is working. Roughly ${Math.ceil(MIN_EXPECTED_CONVERSIONS / siteRate!)} clicks are needed before zero means something.`
+            : `${e.clicks} clicks, ${microsToDecimalString(e.spendMicros)} spent, 0 conversions.`,
+          likelyMechanism: thin
+            ? "No mechanism claimed. The sample is too small to distinguish a broken landing page, a broken conversion event, and ordinary bad luck — and pretending otherwise would send you fixing something that may not be wrong."
+            : "Likely cause: what the card promised is not what the landing page delivers, the price or shipping surprises on arrival, or the conversion event is firing on the wrong page. This file cannot tell them apart.",
+          howToVerify: thin
+            ? "One check is worth doing now regardless, because it is cheap and it is the only one this sample cannot rule out: place a test order and confirm the conversion event actually fires. Otherwise you cannot tell 'no sales' from 'not measured'."
+            : "Click the ad's own destination URL and compare the headline, price and product against the card. Then check the conversion event fires on that path.",
+          severity: thin ? "watch" : "costly",
+          confidence: thin ? "insufficient_data" : confidenceFromClicks(e.clicks),
         },
         {
-          action: `Send ${name(e.entity)} to a page that matches its promise, or pause it while the destination is fixed.`,
-          affects: ["ad.target_url", "ad_group.status"],
-          expectedDirection:
-            "Removing the mismatch is the only change here that can convert traffic already being paid for.",
-          risk: "Pausing stops learning as well as spend.",
-          rollback: "Pause is reversible; the previous URL is stored in this version.",
-          confidence: confidenceFromClicks(e.clicks),
+          action: thin
+            ? `Do not rewrite the landing page on this evidence. Fire one test conversion to prove the event works, then judge ${name(e.entity)} once it has enough clicks for zero to mean something.`
+            : `Send ${name(e.entity)} to a page that matches its promise, or pause it while the destination is fixed.`,
+          affects: thin ? ["conversion_events"] : ["ad.target_url", "ad_group.status"],
+          expectedDirection: thin
+            ? "Proving the event works costs nothing and removes the one explanation more clicks will never rule out."
+            : "Removing the mismatch is the only change here that can convert traffic already being paid for.",
+          risk: thin
+            ? "Rebuilding a page that was never broken costs time and resets what little has been learned."
+            : "Pausing stops learning as well as spend.",
+          rollback: thin
+            ? "Not applicable — nothing is changed."
+            : "Pause is reversible; the previous URL is stored in this version.",
+          confidence: thin ? "insufficient_data" : confidenceFromClicks(e.clicks),
         },
       );
     }
@@ -557,8 +622,17 @@ export function diagnose(input: DiagnoseInput): DiagnosisReport {
           confidence: e.clicks >= 10 ? "actionable" : "signal_emerging",
         },
         {
+          proposedFields: [
+            {
+              field: "ad_group.max_bid",
+              current: null,
+              currentNote: `This export reports what a click cost, not what you bid. Observed cost per click was ${microsToDecimalString(cpc)}.`,
+              proposed: microsToDecimalString(breakEven),
+              appliesIn: "ad_group_csv",
+            },
+          ],
           action:
-            "Do not raise the bid. Either raise average order value (bundle, larger size, subscription), improve the landing page conversion rate, or accept this traffic as awareness spend with a different objective.",
+            "Do not raise the bid. Either raise average order value (bundle, larger size, subscription), improve the landing page conversion rate, or accept this traffic as awareness spend with a different objective. Setting the bid to break-even turns this into a test: if it stops delivering at a price that can pay for itself, that is the answer.",
           affects: ["ad_group.max_bid", "campaign.bidding_type", "landing_destination"],
           expectedDirection:
             "Closing an arithmetic gap this size by bidding is not possible. The lever is on the business side.",

@@ -8,6 +8,7 @@ import {
   type EntityMetrics,
   type Severity,
 } from "@/lib/results/diagnose";
+import { changesCsv, reviseAdGroupCsv, whatCanBeProduced } from "@/lib/results/revise";
 import { microsToDecimalString } from "@/lib/platform/openai-ads-facts";
 import { Panel } from "./primitives";
 import type { Measured } from "@/lib/report/evidence-gate";
@@ -126,8 +127,21 @@ function EntityCard({ e }: { e: EntityMetrics }) {
 const field =
   "mt-1 h-10 w-full rounded-md border border-input bg-surface px-2 font-mono text-xs outline-none focus:border-primary";
 
+function download(name: string, body: string) {
+  const url = URL.createObjectURL(new Blob([body], { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+const button =
+  "rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90";
+
 export function ResultsImport() {
   const [file, setFile] = useState<{ name: string; text: string } | null>(null);
+  const [forEdit, setForEdit] = useState<{ name: string; text: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [seen, setSeen] = useState<Record<string, string>>({});
   const [aov, setAov] = useState("");
@@ -162,6 +176,21 @@ export function ResultsImport() {
       economics,
     });
   }, [file, parsed, aov, margin, cvr]);
+
+  const producible = useMemo(
+    () => (report && parsed ? whatCanBeProduced(report, parsed.kind) : null),
+    [report, parsed],
+  );
+
+  const revision = useMemo(
+    () => (report && forEdit ? reviseAdGroupCsv(forEdit.text, report) : null),
+    [report, forEdit],
+  );
+
+  async function onPickForEdit(f: File | null | undefined) {
+    if (!f) return;
+    setForEdit({ name: f.name, text: await f.text() });
+  }
 
   async function onPick(f: File | null | undefined) {
     if (!f) return;
@@ -269,6 +298,102 @@ export function ResultsImport() {
                 ))}
               </div>
             </div>
+
+            {producible && producible.changes ? (
+              <div className="rounded-lg border border-primary/40 bg-surface-2 p-5">
+                <h3 className="font-display text-base font-semibold">Now take it to the account</h3>
+                <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                  {producible.note}
+                </p>
+
+                <div className="mt-4 flex flex-wrap gap-3">
+                  <button
+                    type="button"
+                    className={button}
+                    onClick={() => download("qwick-changes.csv", changesCsv(report))}
+                  >
+                    Download the change list
+                  </button>
+                  {revision?.downloadable ? (
+                    <button
+                      type="button"
+                      className={button}
+                      onClick={() => download("ad-groups-updated.csv", revision.csv)}
+                    >
+                      Download the updated ad-group file
+                    </button>
+                  ) : null}
+                </div>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  The change list has every proposed value with its before, after, evidence and two
+                  blank approval columns — Qwick cannot approve its own change.
+                </p>
+
+                {producible.adGroupFile === "needs_for_edit_file" ? (
+                  <div className="mt-5 border-t border-border pt-4">
+                    <div className="label-mono">To get an upload-ready file</div>
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                      In Ads Manager choose <span className="font-mono">Export for edit</span> at ad
+                      group level and drop it here. Qwick rewrites that exact file — same six
+                      columns, same rows, new bids, every other cell untouched — and checks its own
+                      output cell by cell before letting you download it.
+                    </p>
+                    <label className="mt-3 block cursor-pointer rounded-lg border border-dashed border-border p-4 text-center transition-colors hover:border-primary">
+                      <input
+                        type="file"
+                        accept=".csv,text/csv"
+                        className="sr-only"
+                        aria-label="Export for edit"
+                        onChange={(e) => void onPickForEdit(e.target.files?.[0])}
+                      />
+                      <span className="text-sm font-semibold">
+                        {forEdit ? forEdit.name : "Choose your Export for edit"}
+                      </span>
+                    </label>
+                  </div>
+                ) : null}
+
+                {revision ? (
+                  <div className="mt-4">
+                    {revision.problems.map((p) => (
+                      <p key={p} className="mt-2 text-sm leading-relaxed text-foreground">
+                        {p}
+                      </p>
+                    ))}
+                    {revision.changed.length > 0 ? (
+                      <table className="mt-3 w-full text-left font-mono text-xs">
+                        <thead>
+                          <tr className="text-muted-foreground">
+                            <th className="py-1 pr-3 font-normal">ad group</th>
+                            <th className="py-1 pr-3 font-normal">field</th>
+                            <th className="py-1 pr-3 font-normal">before</th>
+                            <th className="py-1 font-normal">after</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {revision.changed.map((c) => (
+                            <tr key={c.adGroupId} className="border-t border-border">
+                              <td className="py-1.5 pr-3">{c.adGroupName || c.adGroupId}</td>
+                              <td className="py-1.5 pr-3">{c.field}</td>
+                              <td className="py-1.5 pr-3 text-muted-foreground line-through">
+                                {c.before}
+                              </td>
+                              <td className="py-1.5 text-primary">{c.after}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    ) : null}
+                    {revision.unchangedRows > 0 ? (
+                      <p className="mt-2 text-xs text-muted-foreground">
+                        {revision.unchangedRows} row
+                        {revision.unchangedRows === 1 ? "" : "s"} left exactly as they were.
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
 
             <div>
               <h3 className="font-display text-base font-semibold">
