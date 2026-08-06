@@ -4,6 +4,8 @@
 **Audited:** 6 August 2026
 **Method:** full read of every tracked source file (8,105 LOC across 56 `.tsx` / 19 `.ts` / 1 `.sql`), clean `npm ci`, `tsc --noEmit`, `eslint`, and a production `vite build`; plus first-hand review of 23 ChatGPT Ads Manager screenshots, the supplied ad-group CSV template, the 48-slide B2C playbook, and the current `developers.openai.com/ads` reference documentation.
 
+**Browser cross-check.** The claims in §4 about static and mocked content were originally made by reading source. They have since been confirmed against the running application with Playwright (`tests/e2e/audit-crosscheck.py`, 22 assertions). Where a claim below is browser-verified it is marked **[browser]**. The same script run against `main` and against the MVP1 branch produced **identical results on all 22 checks with zero page errors on both**, which is the evidence for "no existing behaviour changed".
+
 Every claim below is labelled:
 
 - **[fact]** — read directly from the repository, a screenshot, or official OpenAI documentation.
@@ -66,9 +68,15 @@ These are real, functioning features and none of them should be broken.
 
 ## 4. What is static, mocked, incomplete or broken
 
-**[fact] Hard-coded marketing numbers on the landing page.** `routes/index.tsx` renders a fixed "72/100" Zero Click Score and fixed sub-metrics (24/61/18/42/55), plus three hard-coded context hints with star ratings. These are decorative copy, not data.
+**[fact] [browser] Hard-coded marketing numbers on the landing page.** `routes/index.tsx` renders a fixed "72/100" Zero Click Score and fixed sub-metrics (24/61/18/42/55), plus three hard-coded context hints with star ratings. Confirmed in the DOM on a page that has never been given a URL, so nothing on it can be data. Ten agent cards render (`Agent 01`–`Agent 10`).
 
-**[fact] The "ten agents" progress UI is theatre.** `PHASE_STEP` in `routes/report.tsx` maps four pipeline phases onto a ten-row checklist (`cache:0, business:0, probe:1, agents:3`). Rows 4–10 never light up independently; there are five server stages, not ten agents.
+**[fact] [browser] The "ten agents" progress UI is theatre.** `PHASE_STEP` in `routes/report.tsx` maps four pipeline phases onto a ten-row checklist (`cache:0, business:0, probe:1, agents:3`). Rows 4–10 never light up independently; there are five server stages, not ten agents. The server-rendered `/report` HTML contains all ten checklist rows and the heading "Ten agents are reading the market".
+
+**[fact] [browser] Hero copy overstates the pipeline.** The landing page states the product "asks hundreds of buyer questions to AI assistants". The code sends **eight** live probes and asks the model to assert twelve conversations.
+
+**[fact] [browser] Failure handling is sound.** With no Supabase or model credentials, `/report?url=…` fails into a visible "Analysis failed" panel with a working "Try again" button rather than a blank page or a hang; `/report` with no URL prompts for one; an unknown route renders the 404. No uncaught page errors occur on any route.
+
+**[fact] [browser] `/r/$slug` returns HTTP 500, not 404, when Supabase is unconfigured.** The error boundary renders "Report unavailable" correctly, but the status code reports an infrastructure failure as a page failure, and the Supabase configuration error — including the missing variable names — is logged to the **browser** console because `client.ts` is client-side. No secret is exposed, but the surface should be quieter.
 
 **[fact] Fabricated quantities are structurally required by the schemas.** `BASE_SYSTEM` ends with **"Never leave arrays empty."** Combined with the Zod schemas, the model is compelled to invent:
 - `Competitor.aiVisibility` — a 0–100 "how often an AI names them" score with no measurement behind it.
