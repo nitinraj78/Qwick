@@ -30,7 +30,15 @@ export default defineConfig({
       // h3 failure mode that turns an SSR throw into an opaque JSON 500.
       server: { entry: "server" },
     }),
-    nitro({ preset: "cloudflare-module" }),
+    // No hardcoded preset. Nitro detects the deploy target from the
+    // environment — VERCEL=1 selects the vercel preset, CF_PAGES selects
+    // cloudflare — and falls back to node-server locally.
+    //
+    // The Lovable config set cloudflare-module as a *default*, which env
+    // detection could still override. Pinning it here instead broke that:
+    // a Vercel build would emit a Cloudflare worker. Set NITRO_PRESET to
+    // force a target explicitly.
+    nitro(),
     viteReact(),
   ],
   resolve: {
