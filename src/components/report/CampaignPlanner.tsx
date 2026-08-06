@@ -3,6 +3,7 @@ import type { PartialReport } from "@/lib/report-types";
 import { planCampaign, summarize, type CampaignHistory } from "@/lib/campaign/budget-planner";
 import { buildDeploymentPack } from "@/lib/campaign/deployment-pack";
 import { Panel } from "./primitives";
+import { LaunchChecklist } from "./LaunchChecklist";
 
 const M = 1_000_000;
 
@@ -348,22 +349,34 @@ export function CampaignPlanner({ report }: { report: PartialReport }) {
               >
                 Download ad-group CSV
               </button>
-              <button
-                onClick={() =>
-                  download(pack.checklistFileName, pack.checklist, "text/markdown;charset=utf-8")
-                }
-                className="h-10 rounded-lg border border-border px-4 font-display text-sm font-semibold hover:border-primary hover:text-primary"
-              >
-                Download upload checklist
-              </button>
             </div>
 
             <p className="mt-4 border-t border-border pt-3 text-xs leading-relaxed text-muted-foreground">
               The ad-group CSV carries ad groups only — the supplied template has no campaign
               budget, objective, schedule or geography, and no ad title, body, URL or image. Those
-              are in the checklist as manual steps. Downloading is not uploading, and uploading is
-              not activation.
+              are on the checklist below as manual steps. Downloading is not uploading, and
+              uploading is not activation.
             </p>
+          </div>
+
+          <div className="rounded-xl border border-border bg-surface p-5">
+            <div className="label-mono text-primary">Launch checklist</div>
+            <p className="mt-2 text-sm text-muted-foreground">
+              Tick as you go. Open any row to see the question a client asks about it, and the
+              answer.
+            </p>
+            <div className="mt-4">
+              <LaunchChecklist
+                verdict={verdict}
+                currency={currency.toUpperCase().slice(0, 3) || "USD"}
+                budgetLabel={`${currency.toUpperCase().slice(0, 3) || "USD"} ${budget}`}
+                bidLabel={`${currency.toUpperCase().slice(0, 3) || "USD"} ${(verdict.bid.maxBidMicros / M).toFixed(2)}`}
+                adGroupCount={pack.adGroupCount}
+                hasConversionEvent={hasEvent}
+                mentionRate={report.mentionRate ?? null}
+                probeCount={report.probeCount ?? 0}
+              />
+            </div>
           </div>
         </div>
       </div>
