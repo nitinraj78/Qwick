@@ -4,7 +4,10 @@ import {
   hasRunAnything,
   observedConversionRate,
   observedCpcMicros,
+  breakEvenCpcMicros,
+  deliveryRisk,
   planCampaign,
+  weightedBidMicros,
   summarize,
   type CampaignHistory,
   type PlannerInput,
@@ -286,5 +289,108 @@ describe("an unanswered history question is not a 'no'", () => {
       input({ historyAnswered: true, measuredMentionRate: 63, probeCount: 8 }),
     );
     expect(v.warnings.map((w) => w.code)).not.toContain("history_unanswered");
+  });
+});
+
+describe("bidding on value, not on budget", () => {
+  const M2 = 1_000_000;
+
+  it("computes break-even from AOV, margin and conversion rate", () => {
+    // $20 order, 40% margin, 3% conversion = $20 * 0.4 * 0.03 = $0.24
+    expect(
+      breakEvenCpcMicros({
+        averageOrderValueMicros: 20 * M2,
+        grossMarginBps: 4000,
+        conversionRate: 0.03,
+      }),
+    ).toBe(240_000);
+  });
+
+  it("refuses to compute one from a missing input rather than guessing", () => {
+    expect(
+      breakEvenCpcMicros({
+        averageOrderValueMicros: 20 * M2,
+        grossMarginBps: 4000,
+        conversionRate: null,
+      }),
+    ).toBeNull();
+    expect(
+      breakEvenCpcMicros({
+        averageOrderValueMicros: null,
+        grossMarginBps: 4000,
+        conversionRate: 0.03,
+      }),
+    ).toBeNull();
+  });
+
+  it("blocks a bid that loses money on every order", () => {
+    const v = planCampaign(
+      input({
+        maxBidMicros: 4 * M2,
+        measuredMentionRate: 63,
+        probeCount: 8,
+        economics: { averageOrderValueMicros: 20 * M2, grossMarginBps: 4000, conversionRate: 0.03 },
+      }),
+    );
+    const w = v.warnings.find((x) => x.code === "bid_above_break_even");
+    expect(w?.severity).toBe("blocking");
+    expect(w?.message).toMatch(/loses money/);
+  });
+
+  it("says plainly when no value-based bid is possible", () => {
+    const v = planCampaign(input({ measuredMentionRate: 63, probeCount: 8 }));
+    expect(v.warnings.map((w) => w.code)).toContain("no_value_based_bid");
+  });
+
+  it("blocks a bid far below what the category is known to cost", () => {
+    // The exact defect: $1.00 proposed against a live $4.00 max CPC.
+    const v = planCampaign(
+      input({
+        maxBidMicros: 1 * M2,
+        knownMarketBidMicros: 4 * M2,
+        measuredMentionRate: 63,
+        probeCount: 8,
+      }),
+    );
+    const w = v.warnings.find((x) => x.code === "bid_may_not_serve");
+    expect(w?.severity).toBe("blocking");
+    expect(w?.message).toMatch(/no impressions at all/);
+  });
+
+  it("does not cry wolf when the bid is competitive", () => {
+    const v = planCampaign(
+      input({
+        maxBidMicros: 3 * M2,
+        knownMarketBidMicros: 4 * M2,
+        measuredMentionRate: 63,
+        probeCount: 8,
+      }),
+    );
+    expect(v.warnings.map((w) => w.code)).not.toContain("bid_may_not_serve");
+  });
+
+  it("stays silent on delivery when nothing is known about the market", () => {
+    expect(deliveryRisk(1 * M2, null)).toBe("unknown");
+    const v = planCampaign(input({ maxBidMicros: 1 * M2, measuredMentionRate: 63, probeCount: 8 }));
+    expect(v.warnings.map((w) => w.code)).not.toContain("bid_may_not_serve");
+  });
+
+  it("always flags a flat bid across stages", () => {
+    expect(planCampaign(input()).warnings.map((w) => w.code)).toContain("flat_bid_across_stages");
+  });
+
+  it("weights bottom-of-funnel higher than top", () => {
+    expect(weightedBidMicros(2 * M2, "Decision")).toBeGreaterThan(
+      weightedBidMicros(2 * M2, "Awareness"),
+    );
+    expect(weightedBidMicros(2 * M2, "Compare")).toBe(2 * M2);
+  });
+
+  it("never weights a bid below the platform minimum", () => {
+    expect(weightedBidMicros(1, "Awareness")).toBeGreaterThanOrEqual(1);
+  });
+
+  it("treats an unknown stage as neutral rather than throwing", () => {
+    expect(weightedBidMicros(2 * M2, "Retention")).toBe(2 * M2);
   });
 });

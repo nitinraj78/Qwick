@@ -142,7 +142,10 @@ function buildPlanCsv(input: PackInput, adGroups: AdGroupExportInput[]): string 
     ["Objective", objective],
     ["Lifetime budget", `${currency} ${microsToDecimalString(budgetMicros, 2)}`],
     ["Max bid", `${currency} ${microsToDecimalString(verdict.bid.maxBidMicros, 2)}`],
-    ["Expected volume", `~${verdict.bid.estimatedUnits} ${verdict.bid.unit}`],
+    [
+      "Maximum volume",
+      `up to ${verdict.bid.estimatedUnits} ${verdict.bid.unit} — a ceiling, not a forecast. It assumes every auction is won at this bid; below the clearing price delivery can be zero.`,
+    ],
     ["Bid basis", verdict.bid.rationale],
     ["Recommendation basis", verdict.basis],
     [

@@ -28,6 +28,10 @@ export function CampaignPlanner({ report }: { report: PartialReport }) {
   const [currency, setCurrency] = useState("USD");
   const [bid, setBid] = useState("");
   const [hasEvent, setHasEvent] = useState(false);
+  const [aov, setAov] = useState("");
+  const [margin, setMargin] = useState("");
+  const [cvr, setCvr] = useState("");
+  const [marketBid, setMarketBid] = useState("");
   const [ranBefore, setRanBefore] = useState<"unanswered" | "yes" | "no">("unanswered");
   const [history, setHistory] = useState<{ spend: string; clicks: string; conversions: string }[]>([
     { spend: "", clicks: "", conversions: "" },
@@ -55,10 +59,16 @@ export function CampaignPlanner({ report }: { report: PartialReport }) {
       hasActiveStandardConversionEvent: hasEvent,
       history: parsed,
       historyAnswered: ranBefore !== "unanswered",
+      economics: {
+        averageOrderValueMicros: aov.trim() === "" ? null : toMicros(aov),
+        grossMarginBps: margin.trim() === "" ? null : Math.round(Number(margin) * 100),
+        conversionRate: cvr.trim() === "" ? null : Number(cvr) / 100,
+      },
+      knownMarketBidMicros: marketBid.trim() === "" ? null : toMicros(marketBid),
       measuredMentionRate: report.mentionRate ?? null,
       probeCount: report.probeCount ?? 0,
     });
-  }, [budget, currency, bid, hasEvent, ranBefore, history, report]);
+  }, [budget, currency, bid, hasEvent, ranBefore, history, report, aov, margin, cvr, marketBid]);
 
   const pack = useMemo(
     () =>
@@ -119,6 +129,51 @@ export function CampaignPlanner({ report }: { report: PartialReport }) {
               inputMode="decimal"
               aria-label="Max bid"
             />
+          </label>
+
+          <div className="space-y-3 rounded-lg border border-border bg-surface-2 p-4">
+            <div className="label-mono">What a click is worth</div>
+            <p className="text-xs text-muted-foreground">
+              A media buyer bids on value, not on budget. Break-even cost per click is order value
+              &times; margin &times; conversion rate. Leave these blank and the bid is only sized
+              from what you can afford, which is a different question.
+            </p>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  ["Avg order value", aov, setAov, "20"],
+                  ["Gross margin %", margin, setMargin, "40"],
+                  ["Site conv. rate %", cvr, setCvr, "3"],
+                ] as const
+              ).map(([label, value, set, ph]) => (
+                <label key={label} className="block">
+                  <span className="label-mono text-[10px]">{label}</span>
+                  <input
+                    className="mt-1 h-10 w-full rounded-md border border-input bg-surface px-2 font-mono text-xs outline-none focus:border-primary"
+                    value={value}
+                    placeholder={ph}
+                    aria-label={label}
+                    inputMode="decimal"
+                    onChange={(e) => set(e.target.value)}
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <label className="block">
+            <span className="label-mono">Max CPC already set in Ads Manager</span>
+            <input
+              className={`${field} mt-2`}
+              value={marketBid}
+              onChange={(e) => setMarketBid(e.target.value)}
+              placeholder="what this category costs you"
+              inputMode="decimal"
+              aria-label="Known market bid"
+            />
+            <span className="mt-1 block text-xs text-muted-foreground">
+              Bidding far below this risks a campaign that never serves.
+            </span>
           </label>
 
           <label className="flex items-start gap-3 rounded-lg border border-border bg-surface-2 p-4">
@@ -208,6 +263,9 @@ export function CampaignPlanner({ report }: { report: PartialReport }) {
             </div>
             <p className="mt-2 font-mono text-sm">
               {summarize(verdict, currency.toUpperCase().slice(0, 3) || "USD", toMicros(budget))}
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              A ceiling, not a forecast — it assumes every auction is won at this price.
             </p>
             <p className="mt-3 text-xs text-muted-foreground">{verdict.bid.rationale}</p>
           </div>

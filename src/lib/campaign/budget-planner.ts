@@ -40,6 +40,14 @@ export type PlannerInput = {
   /** Measured brand mention rate from live probes, or null if not measured. */
   measuredMentionRate: number | null;
   probeCount: number;
+  /** Commercial inputs. Absent means the value-based bid cannot be computed. */
+  economics?: Economics;
+  /**
+   * What this category is known to cost — the max CPC already set on a live ad
+   * group, or the account's observed CPC. Used to judge whether a bid will
+   * clear the auction at all.
+   */
+  knownMarketBidMicros?: number | null;
 };
 
 export type CampaignHistory = {
@@ -65,7 +73,12 @@ export type Verdict = {
 
 export type BidPlan = {
   maxBidMicros: number;
-  /** Whole clicks (or impressions) the budget buys at that bid. */
+  /**
+   * The MOST clicks (or impressions) the budget can buy at that bid — budget
+   * divided by bid. It is a ceiling, not a forecast: it assumes every auction
+   * is won at exactly this price. Real delivery is lower, and can be zero if
+   * the bid is below the clearing price.
+   */
   estimatedUnits: number;
   unit: "clicks" | "impressions";
   recommendedByQwick: boolean;
@@ -207,6 +220,46 @@ export function planCampaign(input: PlannerInput): Verdict {
     });
   }
 
+  /* --- Is the bid worth paying, and will it even serve? --- */
+  const economics = input.economics ?? {
+    averageOrderValueMicros: null,
+    grossMarginBps: null,
+    conversionRate: null,
+  };
+  const breakEven = breakEvenCpcMicros(economics);
+  const marketBid = input.knownMarketBidMicros ?? cpc;
+
+  if (breakEven === null) {
+    warnings.push({
+      code: "no_value_based_bid",
+      severity: "high",
+      message:
+        "This bid is sized from the budget, not from what a click is worth. To bid the way a media buyer does, provide average order value, gross margin and site conversion rate — then the ceiling becomes AOV x margin x conversion rate, and any bid above it loses money on every order.",
+    });
+  } else if (bid.maxBidMicros > breakEven) {
+    warnings.push({
+      code: "bid_above_break_even",
+      severity: "blocking",
+      message: `A bid of ${money(bid.maxBidMicros, input.currency)} is above the break-even cost per click of ${money(breakEven, input.currency)} implied by your own order value, margin and conversion rate. Every order won at this bid loses money.`,
+    });
+  }
+
+  const risk = deliveryRisk(bid.maxBidMicros, marketBid);
+  if (risk === "may_not_serve") {
+    warnings.push({
+      code: "bid_may_not_serve",
+      severity: "blocking",
+      message: `A bid of ${money(bid.maxBidMicros, input.currency)} is less than half the ${money(marketBid!, input.currency)} this category is known to cost on your account. The click estimate assumes you win the auction at this price; below the clearing price you may get no impressions at all, which looks like nothing happened rather than like a result.`,
+    });
+  }
+
+  warnings.push({
+    code: "flat_bid_across_stages",
+    severity: "medium",
+    message:
+      "Every ad group is proposed at the same bid. A shopper asking where to buy is worth more per click than one asking what the product is, so set a higher bid on Decision and Evaluate ad groups than on Awareness. Qwick has no measurement of that ratio for your account, so it will not invent one.",
+  });
+
   if (!input.historyAnswered) {
     warnings.push({
       code: "history_unanswered",
@@ -330,3 +383,84 @@ export function summarize(v: Verdict, currency: string, budgetMicros: number): s
 }
 
 export { MICROS_PER_UNIT };
+
+/* ------------------------------------------------------------------ *
+ * Bidding on value, not on budget
+ * ------------------------------------------------------------------ */
+
+/**
+ * Commercial inputs. All user-supplied — Qwick measures none of them, so it
+ * asks rather than assumes.
+ */
+export type Economics = {
+  averageOrderValueMicros: number | null;
+  /** Gross margin in basis points. 4000 = 40%. */
+  grossMarginBps: number | null;
+  /** Site conversion rate as a fraction. Null when never measured. */
+  conversionRate: number | null;
+};
+
+/**
+ * The most you can pay for a click and still break even.
+ *
+ *   AOV x margin x conversion rate
+ *
+ * This is the number a media buyer actually bids against. Sizing a bid from
+ * the budget instead — which is what this planner did — answers "what can I
+ * afford" rather than "what is it worth", and those are different questions
+ * with different answers.
+ *
+ * Returns null when any input is missing. A break-even bid computed from a
+ * guessed conversion rate is exactly the kind of invented precision this
+ * system exists to refuse.
+ */
+export function breakEvenCpcMicros(e: Economics): number | null {
+  if (
+    e.averageOrderValueMicros === null ||
+    e.grossMarginBps === null ||
+    e.conversionRate === null
+  ) {
+    return null;
+  }
+  if (e.averageOrderValueMicros <= 0 || e.conversionRate <= 0) return null;
+  const contribution = (e.averageOrderValueMicros * e.grossMarginBps) / 10_000;
+  return Math.max(1, Math.round(contribution * e.conversionRate));
+}
+
+/**
+ * Stage weighting. A shopper asking where to buy is worth more per click than
+ * one asking what exfoliation is, so a flat bid across every ad group
+ * underpays the bottom of the funnel and overpays the top.
+ *
+ * These are DEFAULTS the user is expected to override, not measurements, and
+ * every surface that shows them must say so. They exist because a flat bid is
+ * a worse starting point than a declared, adjustable opinion.
+ */
+export const DEFAULT_STAGE_BID_WEIGHTS: Record<string, number> = {
+  Awareness: 0.5,
+  Research: 0.75,
+  Compare: 1.0,
+  Evaluate: 1.25,
+  Decision: 1.5,
+};
+
+export function weightedBidMicros(baseMicros: number, stage: string): number {
+  const weight = DEFAULT_STAGE_BID_WEIGHTS[stage] ?? 1;
+  return Math.max(1, Math.round(baseMicros * weight));
+}
+
+/**
+ * Whether a bid is likely to clear the auction at all.
+ *
+ * `knownMarketBidMicros` is whatever evidence exists about what this category
+ * costs — the account's own observed CPC, or the max CPC already configured on
+ * a live ad group. Bidding far below it risks a campaign that never serves,
+ * which is worse than an expensive one because it looks like nothing happened.
+ */
+export function deliveryRisk(
+  bidMicros: number,
+  knownMarketBidMicros: number | null,
+): "unknown" | "likely_serves" | "may_not_serve" {
+  if (knownMarketBidMicros === null || knownMarketBidMicros <= 0) return "unknown";
+  return bidMicros < knownMarketBidMicros * 0.5 ? "may_not_serve" : "likely_serves";
+}
