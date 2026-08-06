@@ -20,32 +20,46 @@ export type Competitor = {
   url: string;
   features: string;
   pricing: string;
-  aiVisibility: number;
+  /**
+   * No aiVisibility. Probes measure this brand's presence, not each
+   * competitor's; scoring a competitor needs a separate probe set per
+   * competitor, which is never run.
+   */
   messaging: string;
   positioning: string;
 };
 
 export type ConversationProbe = {
   query: string;
+  /** Measured by the live probe. */
   mentioned: boolean;
-  rank: string;
+  /** Measured by the live probe. */
   competitorsMentioned: string[];
+  /** The model's interpretation of the measured outcome, not a measurement. */
   why: string;
 };
 
 export type IntentCluster = {
   cluster: string;
-  share: number;
+  /** No share. Question volume is not observed, so a share would be allocated. */
   sampleQuestions: string[];
 };
 
+/**
+ * Computed from probe evidence in lib/report/evidence-gate.ts, never asked of
+ * the model. `null` means the signal has no measurement behind it and must be
+ * rendered as not measured rather than filled in.
+ */
 export type ZeroClickScore = {
-  total: number;
-  aiVisibility: number;
-  conversationCoverage: number;
-  competitorShare: number;
-  brandRecall: number;
-  authority: number;
+  total: number | null;
+  fromSignals: string[];
+  ofTotalSignals: number;
+  basis: string;
+  aiVisibility: number | null;
+  competitorPresence: number | null;
+  conversationCoverage: null;
+  brandRecall: null;
+  authority: null;
 };
 
 export type Opportunity = {
@@ -76,15 +90,6 @@ export type JourneyStage = {
   adPlacement: string;
 };
 
-export type RoiEstimate = {
-  potentialSearchesPerMonth: number;
-  currentMentionRate: number;
-  potentialReach: number;
-  estimatedTrafficPerMonth: number;
-  estimatedRevenueOpportunity: string;
-  assumptions: string;
-};
-
 export type AdCreative = {
   headline: string;
   body: string;
@@ -93,31 +98,17 @@ export type AdCreative = {
   offer: string;
 };
 
-export type AdScores = {
-  relevance: number;
-  contextMatch: number;
-  headlineStrength: number;
-  ctaStrength: number;
-  landingPageAlignment: number;
-  visibility: number;
-};
-
-export type CompetitorAd = {
-  competitor: string;
-  headline: string;
-  cta: string;
-  whyItWins: string;
-};
-
 export type AdSimulation = {
   query: string;
   intent: string;
   aiAnswer: string;
   ad: AdCreative;
-  scores: AdScores;
+  /**
+   * No scores and no competitorAds. An ad that has never run has no delivery
+   * data to score, and Qwick has never observed a competitor's actual ad.
+   */
   verdict: string;
   missedOpportunities: string[];
-  competitorAds: CompetitorAd[];
 };
 
 export type AdContext = {
@@ -177,7 +168,7 @@ export type Report = {
   opportunities: Opportunity[];
   adsReadiness: AdsReadiness;
   journey: JourneyStage[];
-  roi: RoiEstimate;
+  /** No roi. See lib/report/evidence-gate.ts UNMEASURABLE.roi. */
   adSimulations: AdSimulation[];
 };
 
@@ -195,7 +186,6 @@ export type PartialReport = Pick<
       | "score"
       | "opportunities"
       | "adsReadiness"
-      | "roi"
       | "adSimulations"
     >
   >;
@@ -214,14 +204,17 @@ export function adContextFromReport(report: PartialReport): AdContext {
 
 export const AGENTS = [
   { id: 1, name: "Business Intelligence", desc: "Learning the business from the website" },
-  { id: 2, name: "Conversation Intelligence", desc: "Running hundreds of AI conversations" },
+  {
+    id: 2,
+    name: "Conversation Intelligence",
+    desc: "Probing live AI answers with no brand context",
+  },
   { id: 3, name: "Competitor Discovery", desc: "Discovering the real competitive set" },
   { id: 4, name: "Customer Intent Intelligence", desc: "Clustering what buyers actually ask" },
   { id: 5, name: "Zero Click Score", desc: "Scoring visibility inside AI answers" },
   { id: 6, name: "Opportunity Engine", desc: "Turning gaps into actions" },
   { id: 7, name: "AI Ads Readiness", desc: "Building context hints for ChatGPT Ads" },
   { id: 8, name: "Customer Journey", desc: "Mapping conversations across the journey" },
-  { id: 9, name: "ROI Engine", desc: "Sizing the zero-click revenue opportunity" },
+  { id: 9, name: "ROI Engine", desc: "Blocked — needs analytics and order data" },
   { id: 10, name: "AI Ads Simulator", desc: "Previewing your sponsored ad inside AI answers" },
 ] as const;
-

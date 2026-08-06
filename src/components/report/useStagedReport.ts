@@ -10,6 +10,7 @@ import {
   runStageProbe,
 } from "@/lib/analyze.functions";
 import type { PartialReport, Report, StageBusiness, StageProbe } from "@/lib/report-types";
+import { scoreFromProbes } from "@/lib/report/score";
 
 export type StagedState = {
   phase: "idle" | "cache" | "business" | "probe" | "agents" | "done" | "error";
@@ -63,8 +64,7 @@ export function useStagedReport(url: string, forceRefresh: boolean) {
     async (targetUrl: string, skipCache: boolean) => {
       const id = ++runId.current;
       const alive = () => runId.current === id;
-      const patch = (p: Partial<StagedState>) =>
-        setState((s) => (alive() ? { ...s, ...p } : s));
+      const patch = (p: Partial<StagedState>) => setState((s) => (alive() ? { ...s, ...p } : s));
 
       setState({ ...INITIAL, phase: "cache", status: "Looking for a saved report" });
 
@@ -130,10 +130,11 @@ export function useStagedReport(url: string, forceRefresh: boolean) {
           ),
           growthFn({ data: input }).then((c) =>
             apply({
-              score: c.score,
+              // The score is computed from probe evidence, not returned by the
+              // model, and there is no roi to apply.
+              score: scoreFromProbes(probe.probes),
               opportunities: c.opportunities,
               adsReadiness: c.adsReadiness,
-              roi: c.roi,
             }),
           ),
           adsFn({ data: input }).then((sims) => apply({ adSimulations: sims })),

@@ -1,6 +1,8 @@
 import { streamText, Output, NoObjectGeneratedError, APICallError } from "ai";
 import { z } from "zod";
 import { createGeminiProvider } from "./ai-gateway.server";
+import { probedQuestionsOnly } from "./report/evidence-gate";
+import { scoreFromProbes } from "./report/score";
 import type {
   AdContext,
   AdSimulation,
@@ -61,7 +63,10 @@ const businessSchema = z.object({
       url: z.string(),
       features: z.string(),
       pricing: z.string(),
-      aiVisibility: z.number(),
+      // aiVisibility removed. Probes measure THIS brand's presence, not each
+      // competitor's — scoring a competitor would need a separate probe set
+      // per competitor, which is never run. The field existed only because the
+      // schema demanded a number, so the model supplied one.
       messaging: z.string(),
       positioning: z.string(),
     }),
@@ -69,12 +74,12 @@ const businessSchema = z.object({
 });
 
 const conversationSchema = z.object({
-  mentionRate: z.number(),
   conversations: z.array(
     z.object({
       query: z.string(),
       mentioned: z.boolean(),
-      rank: z.string(),
+      // `rank` removed: a probe records whether the brand was named, never
+      // where it placed. Every "#1" and "#3" in the old output was invented.
       competitorsMentioned: z.array(z.string()),
       why: z.string(),
     }),
@@ -82,7 +87,9 @@ const conversationSchema = z.object({
   intentClusters: z.array(
     z.object({
       cluster: z.string(),
-      share: z.number(),
+      // `share` removed: cluster share needs observed question volume, which
+      // Qwick does not have. The old percentages were instructed to "sum to
+      // about 100", which is a tell that they were allocated, not measured.
       sampleQuestions: z.array(z.string()),
     }),
   ),
@@ -97,15 +104,11 @@ const conversationSchema = z.object({
   ),
 });
 
+// The Zero Click Score is no longer asked of the model at all. It is computed
+// from probe evidence in src/lib/report/evidence-gate.ts, from the signals
+// that have a measurement behind them, and the ones that do not are shown as
+// not measured rather than filled in.
 const growthSchema = z.object({
-  score: z.object({
-    total: z.number(),
-    aiVisibility: z.number(),
-    conversationCoverage: z.number(),
-    competitorShare: z.number(),
-    brandRecall: z.number(),
-    authority: z.number(),
-  }),
   opportunities: z.array(
     z.object({
       type: z.string(),
@@ -122,14 +125,12 @@ const growthSchema = z.object({
       z.object({ hint: z.string(), audience: z.string(), strength: z.number() }),
     ),
   }),
-  roi: z.object({
-    potentialSearchesPerMonth: z.number(),
-    currentMentionRate: z.number(),
-    potentialReach: z.number(),
-    estimatedTrafficPerMonth: z.number(),
-    estimatedRevenueOpportunity: z.string(),
-    assumptions: z.string(),
-  }),
+  // The ROI engine is gone. Qwick has no measurement of category search
+  // volume, click-through rate, conversion rate or average order value, so
+  // every number it produced was invented — and on the live Dermasuri report
+  // its own stated $60 average order value contradicted the $11.99–$29.99
+  // catalogue the same report had just extracted. It is now rendered as a
+  // blocked panel naming the inputs that would unlock it.
 });
 
 const adCreativeSchema = z.object({
@@ -145,24 +146,15 @@ const adSimulationSchema = z.object({
   intent: z.string(),
   aiAnswer: z.string(),
   ad: adCreativeSchema,
-  scores: z.object({
-    relevance: z.number(),
-    contextMatch: z.number(),
-    headlineStrength: z.number(),
-    ctaStrength: z.number(),
-    landingPageAlignment: z.number(),
-    visibility: z.number(),
-  }),
+  // `scores` removed: an ad that has never run has no delivery, impression or
+  // click data. Six 0-100 numbers were a prediction of auction outcome, which
+  // Qwick must not make.
+  //
+  // `competitorAds` removed: Qwick has never observed a competitor's actual
+  // ad. Writing headlines and CTAs and attributing them to named real
+  // companies is fabrication about a third party.
   verdict: z.string(),
   missedOpportunities: z.array(z.string()),
-  competitorAds: z.array(
-    z.object({
-      competitor: z.string(),
-      headline: z.string(),
-      cta: z.string(),
-      whyItWins: z.string(),
-    }),
-  ),
 });
 
 const adsSchema = z.object({ simulations: z.array(adSimulationSchema) });
@@ -306,7 +298,11 @@ async function structuredOnce<T>(
 }
 
 const BASE_SYSTEM =
-  "You are qwick.ai, a customer-intelligence engine that measures how a business performs inside AI assistant conversations (ChatGPT, Gemini, Perplexity) rather than Google search. You reason like an analyst: concrete, specific, no filler, no marketing fluff. Every field must be grounded in the supplied website content and your knowledge of the market. Never leave arrays empty.";
+  "You are qwick.ai, a customer-intelligence engine that measures how a business performs inside AI assistant conversations (ChatGPT, Gemini, Perplexity) rather than Google search. You reason like an analyst: concrete, specific, no filler, no marketing fluff. Every field must be grounded in the supplied website content or in measured evidence provided to you. " +
+  // The previous version of this line ended with "Never leave arrays empty",
+  // which left the model no legal way to say "I don't know" — so it answered
+  // with invented precision instead. Absence is now an allowed answer.
+  "If the supplied evidence does not support a claim, return fewer items or omit the field. An empty array is a correct answer when there is nothing evidenced to put in it. Never invent a statistic, a volume, a rate, a price, a review count, an award, or a competitor's behaviour. Estimating is inventing.";
 
 const AD_SYSTEM =
   "You are qwick.ai's AI-Ads Simulator. You write and grade sponsored placements that appear INSIDE AI assistant answers (ChatGPT Ads format): short, contextual, useful, never shouty. The question is the targeting signal — an ad only works if it is the natural next step of that exact conversation moment. You grade honestly and are willing to give low scores.";
@@ -315,11 +311,9 @@ const AD_INSTRUCTIONS = `For each simulation return:
 - query: the exact customer prompt.
 - intent: the buying intent behind it in 4-8 words.
 - aiAnswer: how ChatGPT would realistically answer that prompt in 2-3 sentences, naming real competitors where it would.
-- ad: the sponsored placement for THIS brand — headline (max 60 chars, specific, no exclamation marks), body (max 150 chars, one concrete proof or number), cta (2-4 words, verb first), landingPage (the exact URL path on the brand's domain this should point to, e.g. https://domain.com/comparison), offer (the concrete hook, e.g. "Free score for your first deck").
-- scores: relevance, contextMatch, headlineStrength, ctaStrength, landingPageAlignment, visibility — each an INTEGER 0-100. Be strict: 90+ only for placements that are unmistakably the right answer to the prompt.
-- verdict: one honest sentence on whether this ad would earn the click in this conversation.
-- missedOpportunities: 3 specific things this ad or the landing page fails to do for this prompt.
-- competitorAds: 2 competitor ads that would compete for the same prompt — competitor name, their likely headline, their cta, and whyItWins in one sentence.`;
+- ad: the sponsored placement for THIS brand — title (3-50 chars, specific, no exclamation marks), body (max 100 chars), cta (2-4 words, verb first), landingPage (the exact URL path on the brand's domain this should point to, e.g. https://domain.com/comparison), offer (the concrete hook). Only state an offer, a price or a proof point that appears in the supplied website content. If the site does not evidence a discount, do not invent one.
+- verdict: one honest sentence on whether this ad is the natural next step of that exact conversation. Do NOT predict clicks, delivery, ranking or approval.
+- missedOpportunities: up to 3 specific things this ad or the landing page fails to do for this prompt. Return fewer, or none, if there is nothing substantive to say.`;
 
 function makeModel() {
   const apiKey = process.env["GEMINI_API_KEY"];
@@ -346,7 +340,7 @@ export async function stageBusiness(rawUrl: string): Promise<StageBusiness> {
     model,
     businessSchema,
     BASE_SYSTEM,
-    `${context}\n\nAgent 1 — Business Intelligence: extract company name, one-line tagline, industry, products, services, pricing signals, ICP, 3-4 buyer personas, value proposition, target countries, technologies detected or implied, and brand positioning.\n\nAgent 3 — Competitor Discovery: do NOT ask who the competitors are, discover 5 real named competitors that an AI assistant would actually recommend for this category. For each give the website domain, feature summary, pricing summary, an aiVisibility score 0-100 estimating how often an AI assistant names them, messaging angle and positioning.`,
+    `${context}\n\nAgent 1 — Business Intelligence: extract company name, one-line tagline, industry, products, services, pricing signals, ICP, 3-4 buyer personas, value proposition, target countries, technologies detected or implied, and brand positioning.\n\nAgent 3 — Competitor Discovery: do NOT ask who the competitors are, discover 5 real named competitors that an AI assistant would actually recommend for this category. For each give the website domain, feature summary, pricing summary, messaging angle and positioning. Do NOT score how visible each competitor is — that is not measured, and a number here would be invented.`,
   );
 
   const q = await structured(
@@ -439,9 +433,15 @@ export async function stageConversations(input: StageDownstreamInput) {
     model,
     conversationSchema,
     BASE_SYSTEM,
-    `${siteContext(input.url, input.siteDigest)}\n\nCompany: ${input.companyName} — ${input.valueProposition}\nCompetitors: ${input.competitors.join(", ")}\n\n${evidenceBlock(input.probe)}\n\nAgent 2 — Conversation Intelligence: return 12 high-intent queries customers type into AI assistants. Include the measured queries above with their MEASURED outcome unchanged, then add more. For each: mentioned, rank ("not mentioned", "#1", "#3", "occasionally"), competitors named instead, and WHY. Set mentionRate to exactly ${input.probe.measuredMentionRate}.\n\nAgent 4 — Customer Intent Intelligence: 6 intent clusters with a share percentage (summing to about 100) and 3 sample questions each.\n\nAgent 8 — Customer Journey: exactly 5 stages named Awareness, Research, Compare, Evaluate, Decision. For each say where customers discover the brand, where they drop off, where competitors win, and where ChatGPT Ads should appear.`,
+    `${siteContext(input.url, input.siteDigest)}\n\nCompany: ${input.companyName} — ${input.valueProposition}\nCompetitors: ${input.competitors.join(", ")}\n\n${evidenceBlock(input.probe)}\n\nAgent 2 — Conversation Intelligence: return ONLY the measured queries listed above, with their MEASURED outcome unchanged. Do not add queries that were not probed — an unprobed query has no measurement behind it and must not appear beside one that does. For each: mentioned (exactly as measured), the competitors named instead (exactly as measured), and WHY you believe that outcome occurred, clearly phrased as your interpretation.\n\nAgent 4 — Customer Intent Intelligence: up to 6 intent clusters, each with 3 sample questions. Do NOT assign a share percentage — question volume is not observed, so a share would be allocated rather than measured.\n\nAgent 8 — Customer Journey: exactly 5 stages named Awareness, Research, Compare, Evaluate, Decision. For each say where customers discover the brand, where they drop off, where competitors win, and where ChatGPT Ads should appear.`,
   );
-  return { ...b, mentionRate: input.probe.measuredMentionRate };
+  // Keep only rows that were actually probed. The model is instructed not to
+  // add unprobed queries, but an instruction is not an enforcement.
+  const { kept, droppedCount } = probedQuestionsOnly(b.conversations, input.probe.probes);
+  if (droppedCount > 0) {
+    console.warn(`[qwick] dropped ${droppedCount} unprobed conversation rows`);
+  }
+  return { ...b, conversations: kept, mentionRate: input.probe.measuredMentionRate };
 }
 
 /** Stage 4 — Agents 5, 6, 7, 9. */
@@ -451,7 +451,7 @@ export async function stageGrowth(input: StageDownstreamInput) {
     model,
     growthSchema,
     BASE_SYSTEM,
-    `${siteContext(input.url, input.siteDigest)}\n\nCompany: ${input.companyName} — ${input.valueProposition}\nIndustry: ${input.industry}\nICP: ${input.icp}\nCompetitors: ${input.competitors.join(", ")}\n\n${evidenceBlock(input.probe)}\n\nAgent 5 — Zero Click Score: return total 0-100 plus five sub-metrics 0-100: aiVisibility, conversationCoverage, competitorShare, brandRecall, authority. aiVisibility MUST be within 10 points of the measured mention rate of ${input.probe.measuredMentionRate}. Be realistic and unflattering where deserved.\n\nAgent 6 — Opportunity Engine: 8 concrete opportunities, not reports. type is one of "Missing Comparison Page", "Missing Landing Page", "Missing FAQ", "Missing Conversation", "Missing Proof". title is the exact asset to create (e.g. "Brand vs Competitor"). impact is an INTEGER from 1 to 5 only. rationale is one sentence and should cite a measured query where relevant.\n\nAgent 7 — AI Ads Readiness: can this company advertise inside AI conversations? Give a verdict sentence, 4 reasons, and 5 Context Hints in the ChatGPT Ads playbook format — a hint describing the conversation moment ("Founders trying to raise their first round"), the audience it targets, and strength as an INTEGER from 1 to 5 only.\n\nAgent 9 — ROI: set currentMentionRate to exactly ${input.probe.measuredMentionRate}. Estimate potentialSearchesPerMonth (AI conversations in this category), potentialReach percent, estimatedTrafficPerMonth, estimatedRevenueOpportunity as a formatted currency string in the company's home currency, and an assumptions note that states the traffic and conversion assumptions used.`,
+    `${siteContext(input.url, input.siteDigest)}\n\nCompany: ${input.companyName} — ${input.valueProposition}\nIndustry: ${input.industry}\nICP: ${input.icp}\nCompetitors: ${input.competitors.join(", ")}\n\n${evidenceBlock(input.probe)}\n\nAgent 6 — Opportunity Engine: up to 8 concrete opportunities, not reports. type is one of "Missing Comparison Page", "Missing Landing Page", "Missing FAQ", "Missing Conversation", "Missing Proof". title is the exact asset to create (e.g. "Brand vs Competitor"). impact is an INTEGER from 1 to 5 expressing YOUR RECOMMENDED PRIORITY — it is not a measurement and must not be described as one. rationale is one sentence and must cite one of the measured queries above; if no measured query supports an opportunity, leave it out.\n\nAgent 7 — AI Ads Readiness: can this company advertise inside AI conversations? Give a verdict sentence, up to 4 reasons drawn only from the measured evidence above or the website content, and up to 5 Context Hints. A hint describes a conversation moment ("Founders trying to raise their first round") plus the audience it targets; strength is an INTEGER 1-5 expressing YOUR RECOMMENDED PRIORITY, not a measurement.\n\nDo NOT return a Zero Click Score and do NOT return any ROI, traffic, search-volume or revenue estimate. Those are computed from measured evidence elsewhere, or shown as not measured. Any number you invent here will be discarded.`,
   );
 }
 
@@ -508,10 +508,9 @@ export async function runAnalysis(rawUrl: string): Promise<Report> {
     probeCount: probe.probeCount,
     intentClusters: b.intentClusters,
     journey: b.journey,
-    score: c.score,
+    score: scoreFromProbes(probe.probes),
     opportunities: c.opportunities,
     adsReadiness: c.adsReadiness,
-    roi: c.roi,
     adSimulations,
   };
 }

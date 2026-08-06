@@ -1,5 +1,6 @@
 import type { PartialReport } from "@/lib/report-types";
-import { Chip, Field, Meter, Panel, Stars } from "./primitives";
+import { Chip, Field, Meter, NotEnoughData, NotMeasured, Panel, Stars } from "./primitives";
+import { UNMEASURABLE } from "@/lib/report/evidence-gate";
 import { AdSimulator } from "./AdSimulator";
 
 // Locale-independent grouping so SSR and client markup always match.
@@ -63,6 +64,16 @@ function Pending({ agent, title }: { agent: string; title: string }) {
   );
 }
 
+const SIGNAL_REASONS = {
+  aiVisibility: "Too few probes returned an answer to compute a rate.",
+  competitorPresence: "Too few probes returned an answer to compute a rate.",
+  conversationCoverage:
+    "Coverage needs a defined universe of category conversations. Qwick samples questions; it does not observe the population.",
+  brandRecall:
+    "Recall needs unprompted brand mentions tracked over time. One point-in-time probe cannot separate recall from a lucky answer.",
+  authority: "Authority needs citation or link evidence Qwick does not collect.",
+} as const;
+
 export function ReportView({ report }: { report: PartialReport }) {
   const { business: b } = report;
 
@@ -79,56 +90,59 @@ export function ReportView({ report }: { report: PartialReport }) {
       </div>
 
       {/* Score + ROI */}
-      {!report.score || !report.roi ? (
-        <div className="grid gap-6 lg:grid-cols-[1.1fr_1fr]">
-          <Pending agent="Agent 5" title="Zero Click Score" />
-          <Pending agent="Agent 9" title="ROI Engine" />
-        </div>
-      ) : (
       <div className="grid gap-6 lg:grid-cols-[1.1fr_1fr]">
-        <Panel agent="Agent 5" title="Zero Click Score" subtitle="Your signature visibility metric">
-          <div className="flex flex-col items-center gap-8 sm:flex-row">
-            <ScoreDial total={report.score.total} />
-            <div className="w-full flex-1 space-y-4">
-              <Meter label="AI Visibility" value={report.score.aiVisibility} />
-              <Meter label="Conversation Coverage" value={report.score.conversationCoverage} />
-              <Meter label="Competitor Share" value={report.score.competitorShare} />
-              <Meter label="Brand Recall" value={report.score.brandRecall} />
-              <Meter label="Authority" value={report.score.authority} />
-            </div>
-          </div>
-        </Panel>
-
-        <Panel agent="Agent 9" title="ROI Engine" subtitle="The zero-click revenue opportunity">
-          <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border">
-            {[
-              [
-                "Potential AI Searches",
-                `${groupNumber(report.roi.potentialSearchesPerMonth)}/mo`,
-              ],
-              ["Current AI Mentions", `${report.roi.currentMentionRate}%`],
-              ["Potential Reach", `${report.roi.potentialReach}%`],
-              [
-                "Estimated Traffic",
-                `+${groupNumber(report.roi.estimatedTrafficPerMonth)}/mo`,
-              ],
-            ].map(([k, v]) => (
-              <div key={k} className="bg-surface p-4">
-                <div className="label-mono">{k}</div>
-                <div className="mt-1 font-display text-xl font-semibold">{v}</div>
+        {!report.score ? (
+          <Pending agent="Agent 5" title="Zero Click Score" />
+        ) : report.score.total === null ? (
+          <NotEnoughData
+            agent="Agent 5"
+            title="Zero Click Score"
+            reason={report.score.basis}
+            unlocks="Run the analysis again once the live probes return answers. The score is computed from them, never estimated."
+          />
+        ) : (
+          <Panel
+            agent="Agent 5"
+            title="Zero Click Score"
+            subtitle={`Computed from ${report.score.fromSignals.length} of ${report.score.ofTotalSignals} signals that have a measurement behind them`}
+          >
+            <div className="flex flex-col items-center gap-8 sm:flex-row">
+              <ScoreDial total={report.score.total} />
+              <div className="w-full flex-1 space-y-4">
+                {report.score.aiVisibility === null ? (
+                  <NotMeasured label="AI Visibility" reason={SIGNAL_REASONS.aiVisibility} />
+                ) : (
+                  <Meter label="AI Visibility" value={report.score.aiVisibility} />
+                )}
+                {report.score.competitorPresence === null ? (
+                  <NotMeasured
+                    label="Competitor Presence"
+                    reason={SIGNAL_REASONS.competitorPresence}
+                  />
+                ) : (
+                  <Meter label="Competitor Presence" value={report.score.competitorPresence} />
+                )}
+                <NotMeasured
+                  label="Conversation Coverage"
+                  reason={SIGNAL_REASONS.conversationCoverage}
+                />
+                <NotMeasured label="Brand Recall" reason={SIGNAL_REASONS.brandRecall} />
+                <NotMeasured label="Authority" reason={SIGNAL_REASONS.authority} />
               </div>
-            ))}
-          </dl>
-          <div className="mt-4 rounded-lg border border-primary/30 bg-primary/10 p-4">
-            <div className="label-mono text-primary">Estimated Revenue Opportunity</div>
-            <div className="mt-1 font-display text-3xl font-bold text-primary">
-              {report.roi.estimatedRevenueOpportunity}
             </div>
-            <p className="mt-2 text-xs text-muted-foreground">{report.roi.assumptions}</p>
-          </div>
-        </Panel>
+            <p className="mt-6 border-t border-border pt-4 text-xs leading-relaxed text-muted-foreground">
+              {report.score.basis}
+            </p>
+          </Panel>
+        )}
+
+        <NotEnoughData
+          agent="Agent 9"
+          title="ROI Engine"
+          reason={UNMEASURABLE.roi}
+          unlocks="Connect an analytics source and an order export. Qwick will then compute revenue opportunity from your real traffic, conversion rate and average order value instead of projecting it."
+        />
       </div>
-      )}
 
       {/* Live probe evidence */}
       <Panel
@@ -251,44 +265,43 @@ export function ReportView({ report }: { report: PartialReport }) {
       {!report.conversations ? (
         <Pending agent="Agent 2" title="Conversation Intelligence" />
       ) : (
-      <Panel
-        agent="Agent 2"
-        title="Conversation Intelligence"
-        subtitle={`Mentioned in ${Math.round(report.mentionRate)}% of high-intent AI conversations`}
-      >
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px] border-collapse text-sm">
-            <thead>
-              <tr className="border-b border-border text-left">
-                {["Question asked to AI", "Mentioned", "Rank", "Who wins instead", "Why"].map(
-                  (h) => (
-                    <th key={h} className="label-mono py-3 pr-4 font-normal">
-                      {h}
-                    </th>
-                  ),
-                )}
-              </tr>
-            </thead>
-            <tbody>
-              {report.conversations.map((c) => (
-                <tr key={c.query} className="border-b border-border/60 align-top">
-                  <td className="py-3 pr-4 font-medium">{c.query}</td>
-                  <td className="py-3 pr-4">
-                    <span className={c.mentioned ? "text-primary" : "text-destructive"}>
-                      {c.mentioned ? "YES" : "NO"}
-                    </span>
-                  </td>
-                  <td className="py-3 pr-4 font-mono text-xs text-muted-foreground">{c.rank}</td>
-                  <td className="py-3 pr-4 text-muted-foreground">
-                    {c.competitorsMentioned.join(", ")}
-                  </td>
-                  <td className="py-3 pr-4 text-muted-foreground">{c.why}</td>
+        <Panel
+          agent="Agent 2"
+          title="Conversation Intelligence"
+          subtitle={`Mentioned in ${Math.round(report.mentionRate)}% of high-intent AI conversations`}
+        >
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[720px] border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-border text-left">
+                  {["Question asked to AI", "Mentioned", "Rank", "Who wins instead", "Why"].map(
+                    (h) => (
+                      <th key={h} className="label-mono py-3 pr-4 font-normal">
+                        {h}
+                      </th>
+                    ),
+                  )}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Panel>
+              </thead>
+              <tbody>
+                {report.conversations.map((c) => (
+                  <tr key={c.query} className="border-b border-border/60 align-top">
+                    <td className="py-3 pr-4 font-medium">{c.query}</td>
+                    <td className="py-3 pr-4">
+                      <span className={c.mentioned ? "text-primary" : "text-destructive"}>
+                        {c.mentioned ? "YES" : "NO"}
+                      </span>
+                    </td>
+                    <td className="py-3 pr-4 text-muted-foreground">
+                      {c.competitorsMentioned.join(", ")}
+                    </td>
+                    <td className="py-3 pr-4 text-muted-foreground">{c.why}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
       )}
 
       {/* Agent 3 */}
@@ -305,7 +318,7 @@ export function ReportView({ report }: { report: PartialReport }) {
                 <div className="font-mono text-xs text-muted-foreground">{c.url}</div>
               </div>
               <div className="mt-4">
-                <Meter label="AI Visibility" value={c.aiVisibility} />
+                <NotMeasured label="AI Visibility" reason={UNMEASURABLE.competitorAiVisibility} />
               </div>
               <dl className="mt-4 space-y-3 text-sm">
                 <div>
@@ -334,100 +347,90 @@ export function ReportView({ report }: { report: PartialReport }) {
       {!report.intentClusters ? (
         <Pending agent="Agent 4" title="Customer Intent Intelligence" />
       ) : (
-      <Panel
-        agent="Agent 4"
-        title="Customer Intent Intelligence"
-        subtitle="The question is the targeting signal"
-      >
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {report.intentClusters.map((c) => (
-            <div key={c.cluster} className="rounded-lg border border-border bg-surface-2 p-5">
-              <div className="flex items-baseline justify-between">
+        <Panel
+          agent="Agent 4"
+          title="Customer Intent Intelligence"
+          subtitle="The question is the targeting signal"
+        >
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {report.intentClusters.map((c) => (
+              <div key={c.cluster} className="rounded-lg border border-border bg-surface-2 p-5">
                 <div className="font-display text-base font-semibold">{c.cluster}</div>
-                <div className="font-mono text-sm text-primary">{Math.round(c.share)}%</div>
+                <ul className="mt-4 space-y-1.5 text-sm text-muted-foreground">
+                  {c.sampleQuestions.map((q) => (
+                    <li key={q}>“{q}”</li>
+                  ))}
+                </ul>
               </div>
-              <div className="mt-3 h-1 w-full overflow-hidden rounded-full bg-secondary">
-                <div className="h-full bg-primary" style={{ width: `${c.share}%` }} />
-              </div>
-              <ul className="mt-4 space-y-1.5 text-sm text-muted-foreground">
-                {c.sampleQuestions.map((q) => (
-                  <li key={q}>“{q}”</li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </div>
-      </Panel>
+            ))}
+          </div>
+        </Panel>
       )}
 
       {/* Agent 6 */}
       {!report.opportunities ? (
         <Pending agent="Agent 6" title="Opportunity Engine" />
       ) : (
-      <Panel
-        agent="Agent 6"
-        title="Opportunity Engine"
-        subtitle="Opportunities, not reports"
-      >
-        <div className="grid gap-3 md:grid-cols-2">
-          {report.opportunities.map((o) => (
-            <div
-              key={o.title}
-              className="flex items-start justify-between gap-4 rounded-lg border border-border bg-surface-2 p-5"
-            >
-              <div>
-                <div className="label-mono text-accent">{o.type}</div>
-                <div className="mt-1 font-display text-base font-semibold">{o.title}</div>
-                <p className="mt-1.5 text-sm text-muted-foreground">{o.rationale}</p>
+        <Panel agent="Agent 6" title="Opportunity Engine" subtitle="Opportunities, not reports">
+          <div className="grid gap-3 md:grid-cols-2">
+            {report.opportunities.map((o) => (
+              <div
+                key={o.title}
+                className="flex items-start justify-between gap-4 rounded-lg border border-border bg-surface-2 p-5"
+              >
+                <div>
+                  <div className="label-mono text-accent">{o.type}</div>
+                  <div className="mt-1 font-display text-base font-semibold">{o.title}</div>
+                  <p className="mt-1.5 text-sm text-muted-foreground">{o.rationale}</p>
+                </div>
+                <Stars value={o.impact} className="shrink-0" />
               </div>
-              <Stars value={o.impact} className="shrink-0" />
-            </div>
-          ))}
-        </div>
-      </Panel>
+            ))}
+          </div>
+        </Panel>
       )}
 
       {/* Agent 7 */}
       {!report.adsReadiness ? (
         <Pending agent="Agent 7" title="AI Ads Readiness" />
       ) : (
-      <Panel
-        agent="Agent 7"
-        title="AI Ads Readiness"
-        subtitle="Can your company advertise inside AI conversations?"
-      >
-        <div className="grid gap-6 lg:grid-cols-[320px_1fr]">
-          <div className="rounded-lg border border-primary/30 bg-primary/10 p-6">
-            <div className="label-mono text-primary">Verdict</div>
-            <div className="mt-2 font-display text-5xl font-bold text-primary">
-              {report.adsReadiness.ready ? "YES" : "NOT YET"}
+        <Panel
+          agent="Agent 7"
+          title="AI Ads Readiness"
+          subtitle="Can your company advertise inside AI conversations?"
+        >
+          <div className="grid gap-6 lg:grid-cols-[320px_1fr]">
+            <div className="rounded-lg border border-primary/30 bg-primary/10 p-6">
+              <div className="label-mono text-primary">Verdict</div>
+              <div className="mt-2 font-display text-5xl font-bold text-primary">
+                {report.adsReadiness.ready ? "YES" : "NOT YET"}
+              </div>
+              <p className="mt-3 text-sm text-foreground">{report.adsReadiness.verdict}</p>
+              <ul className="mt-4 space-y-2 text-sm text-muted-foreground">
+                {report.adsReadiness.reasons.map((r) => (
+                  <li key={r}>· {r}</li>
+                ))}
+              </ul>
             </div>
-            <p className="mt-3 text-sm text-foreground">{report.adsReadiness.verdict}</p>
-            <ul className="mt-4 space-y-2 text-sm text-muted-foreground">
-              {report.adsReadiness.reasons.map((r) => (
-                <li key={r}>· {r}</li>
-              ))}
-            </ul>
-          </div>
-          <div>
-            <div className="label-mono mb-3">Context Hints</div>
-            <div className="space-y-3">
-              {report.adsReadiness.contextHints.map((h) => (
-                <div
-                  key={h.hint}
-                  className="flex items-center justify-between gap-4 rounded-lg border border-border bg-surface-2 p-4"
-                >
-                  <div>
-                    <div className="font-medium">{h.hint}</div>
-                    <div className="label-mono mt-1">{h.audience}</div>
+            <div>
+              <div className="label-mono mb-3">Context Hints</div>
+              <div className="space-y-3">
+                {report.adsReadiness.contextHints.map((h) => (
+                  <div
+                    key={h.hint}
+                    className="flex items-center justify-between gap-4 rounded-lg border border-border bg-surface-2 p-4"
+                  >
+                    <div>
+                      <div className="font-medium">{h.hint}</div>
+                      <div className="label-mono mt-1">{h.audience}</div>
+                    </div>
+                    <Stars value={h.strength} className="shrink-0" />
                   </div>
-                  <Stars value={h.strength} className="shrink-0" />
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
           </div>
-        </div>
-      </Panel>
+        </Panel>
       )}
 
       {/* Agent 10 */}
@@ -441,42 +444,42 @@ export function ReportView({ report }: { report: PartialReport }) {
       {!report.journey ? (
         <Pending agent="Agent 8" title="Customer Journey" />
       ) : (
-      <Panel
-        agent="Agent 8"
-        title="Customer Journey"
-        subtitle="Where conversations happen, and where they are lost"
-      >
-        <div className="overflow-x-auto">
-          <div className="grid min-w-[900px] grid-cols-5 gap-3">
-            {report.journey.map((s, i) => (
-              <div key={s.stage} className="rounded-lg border border-border bg-surface-2 p-4">
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-xs text-primary">0{i + 1}</span>
-                  <span className="font-display font-semibold">{s.stage}</span>
+        <Panel
+          agent="Agent 8"
+          title="Customer Journey"
+          subtitle="Where conversations happen, and where they are lost"
+        >
+          <div className="overflow-x-auto">
+            <div className="grid min-w-[900px] grid-cols-5 gap-3">
+              {report.journey.map((s, i) => (
+                <div key={s.stage} className="rounded-lg border border-border bg-surface-2 p-4">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-xs text-primary">0{i + 1}</span>
+                    <span className="font-display font-semibold">{s.stage}</span>
+                  </div>
+                  <dl className="mt-4 space-y-3 text-sm">
+                    <div>
+                      <div className="label-mono">Discovery</div>
+                      <p className="text-muted-foreground">{s.discovery}</p>
+                    </div>
+                    <div>
+                      <div className="label-mono">Drop-off</div>
+                      <p className="text-muted-foreground">{s.dropOff}</p>
+                    </div>
+                    <div>
+                      <div className="label-mono">Competitors win</div>
+                      <p className="text-muted-foreground">{s.competitorWin}</p>
+                    </div>
+                    <div>
+                      <div className="label-mono text-accent">ChatGPT Ads</div>
+                      <p className="text-muted-foreground">{s.adPlacement}</p>
+                    </div>
+                  </dl>
                 </div>
-                <dl className="mt-4 space-y-3 text-sm">
-                  <div>
-                    <div className="label-mono">Discovery</div>
-                    <p className="text-muted-foreground">{s.discovery}</p>
-                  </div>
-                  <div>
-                    <div className="label-mono">Drop-off</div>
-                    <p className="text-muted-foreground">{s.dropOff}</p>
-                  </div>
-                  <div>
-                    <div className="label-mono">Competitors win</div>
-                    <p className="text-muted-foreground">{s.competitorWin}</p>
-                  </div>
-                  <div>
-                    <div className="label-mono text-accent">ChatGPT Ads</div>
-                    <p className="text-muted-foreground">{s.adPlacement}</p>
-                  </div>
-                </dl>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
-        </div>
-      </Panel>
+        </Panel>
       )}
     </div>
   );
