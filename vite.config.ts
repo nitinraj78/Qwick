@@ -1,15 +1,49 @@
-// @lovable.dev/vite-tanstack-config already includes the following — do NOT add them manually
-// or the app will break with duplicate plugins:
-//   - TanStack devtools (dev-only, first), tanstackStart, viteReact, tailwindcss, tsConfigPaths,
-//     nitro (build-only using cloudflare as a default target), VITE_* env injection, @ path alias,
-//     React/TanStack dedupe, error logger plugins, and sandbox detection (port/host/strictPort).
-// You can pass additional config via defineConfig({ vite: { ... }, etc... }) if needed.
-import { defineConfig } from "@lovable.dev/vite-tanstack-config";
+import { defineConfig } from "vite";
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+import viteReact from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
+import tsConfigPaths from "vite-tsconfig-paths";
+import { nitro } from "nitro/vite";
 
+/**
+ * Build configuration, owned by this repository.
+ *
+ * This replaces `@lovable.dev/vite-tanstack-config`, which bundled the plugin
+ * stack behind a single import. That was convenient and entirely opaque: the
+ * previous file was six lines of comment warning you not to add the plugins
+ * yourself, with no way to see or change what was actually running.
+ *
+ * Everything below is what that package assembled, now explicit. Plugin ORDER
+ * matters and is preserved from it: tailwind and path resolution first,
+ * tanstackStart before nitro (nitro builds from Start's output), react last.
+ *
+ * Dropped deliberately, because they only ever served the Lovable sandbox:
+ * the preview asset proxy (`/__l5e/assets-v1/*`), the dev-server bridge, the
+ * HMR gate, and the sandbox host/port detection.
+ */
 export default defineConfig({
-  tanstackStart: {
-    // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).
-    // nitro/vite builds from this
-    server: { entry: "server" },
+  plugins: [
+    tailwindcss(),
+    tsConfigPaths({ projects: ["./tsconfig.json"] }),
+    tanstackStart({
+      // Route Start's server entry through src/server.ts, which normalises the
+      // h3 failure mode that turns an SSR throw into an opaque JSON 500.
+      server: { entry: "server" },
+    }),
+    nitro({ preset: "cloudflare-module" }),
+    viteReact(),
+  ],
+  resolve: {
+    alias: { "@": new URL("./src", import.meta.url).pathname },
+    // React and the TanStack packages must resolve to one copy each. Two
+    // copies of React produce invalid-hook errors that look like application
+    // bugs; two copies of the router silently break context.
+    dedupe: [
+      "react",
+      "react-dom",
+      "@tanstack/react-router",
+      "@tanstack/react-start",
+      "@tanstack/react-query",
+    ],
   },
 });
