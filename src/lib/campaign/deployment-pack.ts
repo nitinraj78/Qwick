@@ -16,6 +16,7 @@
 import type { PartialReport } from "@/lib/report-types";
 import { exportAdGroupCsv, type AdGroupExportInput } from "@/lib/export/adgroup-csv-adapter";
 import { serializeCsv } from "@/lib/export/csv";
+import { checkAdCopy } from "./ad-copy-check";
 import { microsToDecimalString } from "@/lib/platform/openai-ads-facts";
 import { bidRange, serviceModel, type Verdict } from "./budget-planner";
 import {
@@ -199,7 +200,21 @@ function buildPlanCsv(input: PackInput, adGroups: AdGroupExportInput[]): string 
     [],
     ["Ad copy"],
     ...(adCopyRows(report).length > 0
-      ? [["Prompt", "Title", "Body", "CTA", "Destination"], ...adCopyRows(report)]
+      ? [
+          [
+            "Prompt",
+            "Title",
+            "Title chars",
+            "Title status",
+            "Body",
+            "Body chars",
+            "Body status",
+            "Can run as written",
+            "CTA",
+            "Destination",
+          ],
+          ...adCopyRows(report),
+        ]
       : [
           [
             "No ad copy",
@@ -207,6 +222,18 @@ function buildPlanCsv(input: PackInput, adGroups: AdGroupExportInput[]): string 
           ],
         ]),
     [],
+    ...(adCopyProblemRows(report).length > 0
+      ? [
+          ["Ads that cannot run as written"],
+          ["Title", "Field", "Problem", "Severity", "What to do"],
+          ...adCopyProblemRows(report),
+          [],
+          [
+            `${adCopyProblemRows(report).length} issue(s) must be resolved before these ads can run. Qwick does not rewrite ad copy — it checks it against the platform limits and refuses to call unrunnable copy ready.`,
+          ],
+          [],
+        ]
+      : []),
     ["This plan describes what would be uploaded. Nothing has been uploaded or activated."],
   ];
 
@@ -309,11 +336,34 @@ ${verdict.warnings.length > 0 ? `\n## Open warnings\n\n${verdict.warnings.map((w
  * and a client should see which ones will need trimming.
  */
 function adCopyRows(report: PartialReport): string[][] {
-  return (report.adSimulations ?? []).map((s) => [
-    s.query,
-    `${s.ad.headline} (${[...s.ad.headline].length} chars)`,
-    `${s.ad.body} (${[...s.ad.body].length} chars)`,
-    s.ad.cta,
-    s.ad.landingPage,
-  ]);
+  return (report.adSimulations ?? []).map((s) => {
+    const c = checkAdCopy(s.ad.headline, s.ad.body);
+    return [
+      s.query,
+      // The copy, and ONLY the copy. A previous version appended "(33 chars)"
+      // into this cell; the annotation then counted toward the length and
+      // would have appeared in the live ad.
+      c.title,
+      String(c.titleChars),
+      c.titleStatus,
+      c.body,
+      String(c.bodyChars),
+      c.bodyStatus,
+      c.runnable ? "yes" : "NO",
+      s.ad.cta,
+      s.ad.landingPage,
+    ];
+  });
+}
+
+/** Every reason an ad cannot run as written, listed so none is missed. */
+function adCopyProblemRows(report: PartialReport): string[][] {
+  const rows: string[][] = [];
+  for (const s of report.adSimulations ?? []) {
+    const c = checkAdCopy(s.ad.headline, s.ad.body);
+    for (const i of c.issues) {
+      rows.push([c.title, i.field, i.kind, i.blocking ? "blocking" : "review", i.message]);
+    }
+  }
+  return rows;
 }
