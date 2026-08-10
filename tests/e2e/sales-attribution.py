@@ -44,12 +44,25 @@ with sync_playwright() as pw:
     check("hashes the email", "email_sha256: sha256(order.email)" in body)
     check("posts to the documented endpoint", "bzr.openai.com/v1/events?pid=px_dermasuri_001" in body)
 
-    # shopify-specific placement, then switch
-    check("tells shopify where to paste", "theme.liquid" in body)
+    # GTM is the default: tag, trigger, data layer, publish.
+    check("defaults to google tag manager", "google tag manager" in body)
+    check("names the tag type and trigger", "custom html" in body and "all pages" in body)
+    check("reads values from data layer variables", "{{dlv - order total}}" in body)
+    check("adds the publish step", "publish the container" in body)
+    check("calls unpublished the commonest gtm mistake", "left unpublished" in body)
+    check("verifies through gtm preview", "gtm preview" in body)
+
+    # switching to theme code changes the instructions, not the intent
+    pg.get_by_label("Install via").select_option("theme_code")
+    pg.wait_for_timeout(300)
+    body = t()
+    check("theme code path tells shopify where to paste", "theme.liquid" in body)
     pg.get_by_label("Shop platform").select_option("woocommerce")
     pg.wait_for_timeout(300)
     body = t()
     check("adapts to woocommerce", "woocommerce_thankyou" in body and "theme.liquid" not in body)
+    pg.get_by_label("Install via").select_option("gtm")
+    pg.wait_for_timeout(300)
 
     def upload(csv, name):
         p = os.path.join(tempfile.mkdtemp(), name)

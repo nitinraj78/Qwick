@@ -10,8 +10,10 @@ import {
 } from "@/lib/results/diagnose";
 import { changesCsv, reviseAdGroupCsv, whatCanBeProduced } from "@/lib/results/revise";
 import { optimize } from "@/lib/results/optimize";
+import { buildPack, type AdGroupSeed } from "@/lib/results/pack";
 import { SalesAttribution } from "./SalesAttribution";
 import { microsToDecimalString } from "@/lib/platform/openai-ads-facts";
+import { parseCsvWithHeader } from "@/lib/export/csv";
 import { Panel } from "./primitives";
 import type { Measured } from "@/lib/report/evidence-gate";
 
@@ -129,6 +131,38 @@ function EntityCard({ e }: { e: EntityMetrics }) {
 const field =
   "mt-1 h-10 w-full rounded-md border border-input bg-surface px-2 font-mono text-xs outline-none focus:border-primary";
 
+function downloadBytes(name: string, bytes: Uint8Array) {
+  // Copy into a plain ArrayBuffer: a Uint8Array over a possibly-shared buffer
+  // is not a valid BlobPart under the strict DOM types.
+  const buf = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(buf).set(bytes);
+  const url = URL.createObjectURL(new Blob([buf], { type: "application/zip" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * Ad groups read straight out of an Export for edit.
+ *
+ * Their names and hints are the client's own, so the pack can reprice them
+ * without inventing anything.
+ */
+function forEditSeeds(csv: string): AdGroupSeed[] {
+  try {
+    const parsed = parseCsvWithHeader(csv, { stripBom: true });
+    return parsed.records.map((r) => ({
+      externalAdGroupId: r["ad_group_id"] ?? "",
+      adGroupName: r["adgroup_name"] ?? "",
+      hints: (r["context_hints"] ?? "").split(/\r?\n/).filter((h) => h.trim() !== ""),
+    }));
+  } catch {
+    return [];
+  }
+}
+
 function download(name: string, body: string) {
   const url = URL.createObjectURL(new Blob([body], { type: "text/csv;charset=utf-8" }));
   const a = document.createElement("a");
@@ -141,7 +175,7 @@ function download(name: string, body: string) {
 const button =
   "rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90";
 
-export function ResultsImport() {
+export function ResultsImport({ adGroups }: { adGroups?: readonly AdGroupSeed[] } = {}) {
   const [file, setFile] = useState<{ name: string; text: string } | null>(null);
   const [forEdit, setForEdit] = useState<{ name: string; text: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -198,6 +232,25 @@ export function ResultsImport() {
           };
     return optimize({ entities: report.entities, economics, version });
   }, [report, aov, margin, cvr, version]);
+
+  const pack = useMemo(() => {
+    if (!report || !plan || !parsed) return null;
+    const first = parsed.rows[0];
+    const campaignId = first?.externalCampaignId ?? "";
+    // Ad groups come from an Export for edit when one was supplied, otherwise
+    // from the approved clusters. Qwick writes none of its own.
+    const seeds: AdGroupSeed[] = forEdit ? forEditSeeds(forEdit.text) : [...(adGroups ?? [])];
+    return buildPack({
+      version,
+      report,
+      plan,
+      externalCampaignId: campaignId,
+      campaignName: first?.observedName ?? "Campaign",
+      adGroups: seeds,
+      attribution: {},
+      currency: "USD",
+    });
+  }, [report, plan, parsed, forEdit, adGroups, version]);
 
   const revision = useMemo(
     () => (report && forEdit ? reviseAdGroupCsv(forEdit.text, report, plan ?? undefined) : null),
@@ -440,12 +493,24 @@ export function ResultsImport() {
                 </p>
 
                 <div className="mt-4 flex flex-wrap gap-3">
+                  {pack && pack.problems.length === 0 ? (
+                    <button
+                      type="button"
+                      className={button}
+                      onClick={() => {
+                        downloadBytes(pack.filename, pack.bytes);
+                        setVersion((v) => v + 1);
+                      }}
+                    >
+                      Download deployment pack v{version}
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     className={button}
                     onClick={() => download("qwick-changes.csv", changesCsv(report))}
                   >
-                    Download the change list
+                    Download the change list only
                   </button>
                   {revision?.downloadable ? (
                     <button
@@ -461,9 +526,30 @@ export function ResultsImport() {
                   ) : null}
                 </div>
                 <p className="mt-2 text-xs text-muted-foreground">
-                  The change list has every proposed value with its before, after, evidence and two
-                  blank approval columns — Qwick cannot approve its own change.
+                  The pack is a zip containing the measurement setup to install first, the
+                  upload-shaped ad-group CSV, the change list for everything that is not a field in
+                  that template, and a README with the upload order and what is verified. The change
+                  list on its own carries every proposed value with its before, after, evidence and
+                  two blank approval columns — Qwick cannot approve its own change.
                 </p>
+                {pack && pack.problems.length > 0 ? (
+                  <div className="mt-3 space-y-2">
+                    {pack.problems.map((p) => (
+                      <p key={p} className="text-sm leading-relaxed text-foreground">
+                        {p}
+                      </p>
+                    ))}
+                  </div>
+                ) : null}
+                {pack && pack.problems.length === 0 && pack.warnings.length > 0 ? (
+                  <div className="mt-3 space-y-2">
+                    {pack.warnings.map((w) => (
+                      <p key={w} className="text-xs leading-relaxed text-muted-foreground">
+                        {w}
+                      </p>
+                    ))}
+                  </div>
+                ) : null}
 
                 {producible.adGroupFile === "needs_for_edit_file" ? (
                   <div className="mt-5 border-t border-border pt-4">

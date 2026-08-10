@@ -19,6 +19,9 @@ const REAL = {
   platform: "shopify" as const,
 };
 
+/** Editing theme code. The path for shops without a tag manager. */
+const CODE = { ...REAL, installVia: "theme_code" as const };
+
 describe("the URL template", () => {
   it("carries the click reference the pixel actually reads", () => {
     expect(queryParameterTemplate()).toContain(`{${ATTRIBUTION_IDENTIFIERS.value.urlParam}}`);
@@ -44,7 +47,7 @@ describe("the URL template", () => {
 });
 
 describe("the generated code", () => {
-  const plan = attributionPlan(REAL);
+  const plan = attributionPlan(CODE);
   const code = plan.steps.map((s) => s.code ?? "").join("\n");
 
   it("uses the published SDK url rather than a remembered one", () => {
@@ -143,8 +146,8 @@ describe("the plan", () => {
   });
 
   it("tells a Shopify user where to paste it, and a WooCommerce user somewhere else", () => {
-    const a = attributionPlan({ ...REAL, platform: "shopify" });
-    const b = attributionPlan({ ...REAL, platform: "woocommerce" });
+    const a = attributionPlan({ ...CODE, platform: "shopify" });
+    const b = attributionPlan({ ...CODE, platform: "woocommerce" });
     const where = (p: typeof a, id: string) => p.steps.find((s) => s.id === id)!.whereToPaste!;
 
     expect(where(a, "pixel_install")).toMatch(/theme\.liquid/i);
@@ -159,7 +162,7 @@ describe("the plan", () => {
   });
 
   it("warns a Shopify user about the checkout domain, which is where this usually breaks", () => {
-    const a = attributionPlan({ ...REAL, platform: "shopify" });
+    const a = attributionPlan({ ...CODE, platform: "shopify" });
     expect(a.steps.find((s) => s.id === "capture_ids")!.whereToPaste).toMatch(/cart attributes/i);
   });
 
@@ -167,5 +170,55 @@ describe("the plan", () => {
     for (const s of attributionPlan(REAL).steps) {
       expect(s.whereToPaste).toBeTruthy();
     }
+  });
+});
+
+describe("Google Tag Manager, which is how most shops will actually do this", () => {
+  const plan = attributionPlan(REAL); // GTM is the default
+  const code = plan.steps.map((s) => s.code ?? "").join("\n");
+  const step = (id: string) => plan.steps.find((s) => s.id === id)!;
+
+  it("is the default, because a marketing team can publish a tag and cannot deploy code", () => {
+    expect(step("pixel_install").whereToPaste).toMatch(/google tag manager/i);
+    expect(step("pixel_install").whereToPaste).toMatch(/custom html/i);
+  });
+
+  it("names the trigger, not just the tag", () => {
+    expect(step("pixel_install").whereToPaste).toMatch(/all pages/i);
+    expect(step("purchase_event").whereToPaste).toMatch(/custom event/i);
+  });
+
+  it("reads order values from data layer variables instead of hard-coding them", () => {
+    expect(code).toContain("{{DLV - order total}}");
+    expect(code).toContain("{{DLV - order id}}");
+  });
+
+  it("still sends minor units", () => {
+    expect(code).toContain("Math.round(Number(total) * 100)");
+  });
+
+  it("refuses to fire without an order id to deduplicate on", () => {
+    expect(step("purchase_event").code).toMatch(/if \(!orderId\) return;/);
+  });
+
+  it("uses a cookie, because sessionStorage does not survive Shopify's checkout domain", () => {
+    expect(step("capture_ids").code).toContain("document.cookie");
+    expect(step("capture_ids").code).toMatch(/SameSite=Lax/);
+    expect(step("capture_ids").code).toMatch(/not an attribution window/i);
+  });
+
+  it("adds the publish step, and calls unpublished the commonest GTM mistake", () => {
+    expect(step("gtm_publish").blocking).toBe(true);
+    expect(step("gtm_publish").failsSilentlyWhen).toMatch(/left unpublished/i);
+    expect(step("pixel_install").failsSilentlyWhen).toMatch(/never published/i);
+  });
+
+  it("verifies through Preview rather than the network tab", () => {
+    expect(step("pixel_install").verify).toMatch(/gtm preview/i);
+    expect(step("gtm_publish").verify).toMatch(/not preview/i);
+  });
+
+  it("has no publish step when the tags go straight into theme code", () => {
+    expect(attributionPlan(CODE).steps.find((s) => s.id === "gtm_publish")).toBeUndefined();
   });
 });

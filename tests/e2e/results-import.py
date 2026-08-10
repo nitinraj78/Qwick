@@ -156,6 +156,10 @@ def main():
                                  os.path.join(tempfile.mkdtemp(), "for-edit.csv")))
         page.wait_for_timeout(400)
         t = text(page)
+        check("offers a deployment pack, not just a change list",
+              "download deployment pack v1" in t)
+        check("says the pack carries the measurement setup",
+              "measurement setup to install first" in t)
         check("shows a before/after diff", "4.00" in t)
         check("offers a versioned upload file", "ad-groups-v1.csv" in t)
         # The funnel actually reaches the file: awareness 0.12, research 0.18,

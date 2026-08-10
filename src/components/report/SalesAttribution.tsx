@@ -109,6 +109,9 @@ export function SalesAttribution({
   const [landingUrl, setLandingUrl] = useState("");
   const [currency, setCurrency] = useState("USD");
   const [platform, setPlatform] = useState<"shopify" | "woocommerce" | "custom">("shopify");
+  // GTM first: most shops already run a container, and a marketing team can
+  // publish a tag without a developer or a deploy.
+  const [installVia, setInstallVia] = useState<"gtm" | "theme_code">("gtm");
   const [ordersCsv, setOrdersCsv] = useState<{ name: string; text: string } | null>(null);
 
   const plan = useMemo(
@@ -118,8 +121,9 @@ export function SalesAttribution({
         landingUrl: landingUrl || undefined,
         currency,
         platform,
+        installVia,
       }),
-    [pixelId, landingUrl, currency, platform],
+    [pixelId, landingUrl, currency, platform, installVia],
   );
 
   const orders = useMemo(() => (ordersCsv ? importOrders(ordersCsv.text) : null), [ordersCsv]);
@@ -173,6 +177,20 @@ export function SalesAttribution({
             <option value="shopify">Shopify</option>
             <option value="woocommerce">WooCommerce</option>
             <option value="custom">Something else</option>
+          </select>
+        </label>
+      </div>
+      <div className="mt-3 grid gap-3 sm:grid-cols-4">
+        <label className="block sm:col-span-2">
+          <span className="label-mono text-[10px]">Install via</span>
+          <select
+            className={input}
+            value={installVia}
+            aria-label="Install via"
+            onChange={(e) => setInstallVia(e.target.value as typeof installVia)}
+          >
+            <option value="gtm">Google Tag Manager (no developer needed)</option>
+            <option value="theme_code">Theme code, by a developer</option>
           </select>
         </label>
       </div>

@@ -83,7 +83,17 @@ export type AttributionInput = {
   currency?: string | undefined;
   /** Platform where the store runs, only to phrase the "where to paste" line. */
   platform?: "shopify" | "woocommerce" | "custom" | undefined;
+  /**
+   * How the tags get onto the site. Most shops already run Google Tag Manager
+   * and their marketing team cannot edit theme code, so GTM is the default:
+   * it needs no developer, no deploy, and it can be rolled back by unpublishing
+   * a version.
+   */
+  installVia?: InstallMethod | undefined;
 };
+
+/** Where the tags live. */
+export type InstallMethod = "gtm" | "theme_code";
 
 const PLACEHOLDER = "<YOUR-PIXEL-ID>";
 
@@ -136,6 +146,30 @@ function pixelSnippet(pixelId: string): string {
  * the path that keeps working when tracking breaks, and it is the only one
  * that survives a client changing shop platforms.
  */
+function captureSnippetGtm(): string {
+  const p = ATTRIBUTION_IDENTIFIERS.value;
+  return `<script>
+  // GTM Custom HTML tag, All Pages, fires after the pixel tag.
+  // Writes the ad identifiers to a first-party cookie so they survive the
+  // jump to a checkout on another domain -- which sessionStorage does not.
+  (function () {
+    var keys = ["qk_campaign_id", "qk_ad_group_id", "qk_ad_id", "${p.urlParam}"];
+    var url = new URLSearchParams(window.location.search);
+    var found = {};
+    keys.forEach(function (k) { var v = url.get(k); if (v) found[k] = v; });
+    if (!Object.keys(found).length) return;
+
+    // 30 days. Not an attribution window -- OpenAI publishes none. It is how
+    // long this browser remembers which ad it arrived from, and you can shorten
+    // it freely.
+    var d = new Date();
+    d.setTime(d.getTime() + 30 * 24 * 60 * 60 * 1000);
+    document.cookie = "qk_attr=" + encodeURIComponent(JSON.stringify(found)) +
+      ";expires=" + d.toUTCString() + ";path=/;SameSite=Lax";
+  })();
+</script>`;
+}
+
 function captureSnippet(): string {
   const p = ATTRIBUTION_IDENTIFIERS.value;
   return `<script>
@@ -162,6 +196,27 @@ function captureSnippet(): string {
     });
     return out;
   }
+</script>`;
+}
+
+function purchaseEventSnippetGtm(currency: string): string {
+  return `<script>
+  // GTM Custom HTML tag. Values come from Data Layer Variables you define in
+  // GTM (Variables -> New -> Data Layer Variable), so nothing is hard-coded.
+  // amount is an INTEGER in minor units: ${currency} 25.99 is 2599, not 25.99.
+  (function () {
+    var total = {{DLV - order total}};       // e.g. ecommerce.value
+    var orderId = {{DLV - order id}};        // e.g. ecommerce.transaction_id
+    if (!orderId) return;                    // never fire without a key to dedupe on
+
+    ${PIXEL_GLOBAL.value}("measure", "${PURCHASE_EVENT.value}", {
+      type: "contents",
+      amount: Math.round(Number(total) * 100),
+      currency: "${currency}",
+    }, {
+      ${EVENT_DEDUPLICATION_KEY.value.pixel}: String(orderId),
+    });
+  })();
 </script>`;
 }
 
@@ -232,23 +287,31 @@ export function attributionPlan(input: AttributionInput = {}): AttributionPlan {
   const currency = input.currency?.trim() || "USD";
   const known = pixelId !== PLACEHOLDER;
   const platform = input.platform ?? "custom";
+  // GTM is the default because most shops already have it and their marketing
+  // team can publish a tag without a developer or a deploy.
+  const viaGtm = (input.installVia ?? "gtm") === "gtm";
 
-  const whereHead =
-    platform === "shopify"
+  const whereHead = viaGtm
+    ? 'Google Tag Manager → Tags → New → Custom HTML. Trigger: All Pages. Leave "Support document.write" unchecked.'
+    : platform === "shopify"
       ? "Shopify: Online Store → Themes → Edit code → theme.liquid, immediately before </head>."
       : platform === "woocommerce"
         ? "WooCommerce: your theme's header.php before </head>, or a header-scripts plugin so a theme update does not wipe it."
         : "In the site's <head>, on every page — not just the landing page. The visit that starts on a blog post and ends in a sale still needs it.";
 
-  const whereCapture =
-    platform === "shopify"
+  const whereCapture = viaGtm
+    ? "Same GTM container, a second Custom HTML tag on All Pages, firing after the pixel tag (set Tag Sequencing, or give it a higher priority number)."
+    : platform === "shopify"
       ? "Shopify: same theme.liquid, after the pixel. At add-to-cart, pass the values as cart attributes so they survive the jump to Shopify's checkout domain."
       : platform === "woocommerce"
         ? "WooCommerce: same header, after the pixel. Write the values into hidden checkout fields so they land in order meta."
         : "Same place as the pixel, after it. At checkout, attach the values to the order record.";
 
-  const whereThankYou =
-    platform === "shopify"
+  const whereThankYou = viaGtm
+    ? platform === "shopify"
+      ? "GTM → new Custom HTML tag. Trigger: Custom Event named `purchase` — Shopify pushes it to the data layer on the order status page. Read the values from Data Layer Variables rather than hard-coding them."
+      : "GTM → new Custom HTML tag. Trigger: Custom Event on your checkout's purchase event, or a Page View trigger limited to the confirmation URL. Read the values from Data Layer Variables."
+    : platform === "shopify"
       ? "Shopify: Settings → Checkout → Order status page additional scripts. It renders once per order, which is what you want."
       : platform === "woocommerce"
         ? "WooCommerce: the woocommerce_thankyou hook, in your child theme's functions.php."
@@ -301,9 +364,12 @@ export function attributionPlan(input: AttributionInput = {}): AttributionPlan {
       why: "It records the visit and stores the click reference so a later order can be matched to it.",
       code: pixelSnippet(pixelId),
       language: "html",
-      verify: `Load any page and check the network tab for a request to ${PIXEL_SDK_URL.value}. Then confirm a \`${ATTRIBUTION_IDENTIFIERS.value.pixelCookie}\` cookie is set after arriving via a URL carrying \`${ATTRIBUTION_IDENTIFIERS.value.urlParam}\`.`,
-      failsSilentlyWhen:
-        "A consent banner blocks the script until acceptance, so visitors who never accept are invisible. That is legitimate — but it means your measured conversions are a subset, and cost per order will read worse than it is.",
+      verify: viaGtm
+        ? `Use GTM Preview. Load any page and confirm the tag shows under Tags Fired. Then confirm a \`${ATTRIBUTION_IDENTIFIERS.value.pixelCookie}\` cookie exists after arriving via a URL carrying \`${ATTRIBUTION_IDENTIFIERS.value.urlParam}\`. Preview mode is the whole point of GTM here — you can see it work before anyone else does.`
+        : `Load any page and check the network tab for a request to ${PIXEL_SDK_URL.value}. Then confirm a \`${ATTRIBUTION_IDENTIFIERS.value.pixelCookie}\` cookie is set after arriving via a URL carrying \`${ATTRIBUTION_IDENTIFIERS.value.urlParam}\`.`,
+      failsSilentlyWhen: viaGtm
+        ? "The tag is created but the container version is never published, so it works perfectly in Preview and does nothing in production. This is the single most common GTM mistake. A consent banner blocking the container has the same effect for anyone who does not accept — legitimate, but it makes measured conversions a subset and cost per order read worse than it is."
+        : "A consent banner blocks the script until acceptance, so visitors who never accept are invisible. That is legitimate — but it means your measured conversions are a subset, and cost per order will read worse than it is.",
       blocking: true,
       source: `${PIXEL_SDK_URL.source}`,
     },
@@ -313,7 +379,7 @@ export function attributionPlan(input: AttributionInput = {}): AttributionPlan {
       surface: "site_head",
       whereToPaste: whereCapture,
       why: "This is the part that keeps working when everything else breaks. With the IDs stored on the order, revenue can be attributed per ad group from an ordinary order export — no pixel, no API, nothing to go wrong at checkout.",
-      code: captureSnippet(),
+      code: viaGtm ? captureSnippetGtm() : captureSnippet(),
       language: "html",
       verify:
         "Arrive with the parameters on the URL, browse to another page, then check sessionStorage still holds them. Place a test order and confirm the values appear on the order record.",
@@ -328,10 +394,11 @@ export function attributionPlan(input: AttributionInput = {}): AttributionPlan {
       surface: "thank_you_page",
       whereToPaste: whereThankYou,
       why: `This is the sale. \`${PURCHASE_EVENT.value}\` is a standard event, which matters because only a standard event can be a conversion campaign's optimisation goal — a custom event cannot.`,
-      code: purchaseEventSnippet(currency),
+      code: viaGtm ? purchaseEventSnippetGtm(currency) : purchaseEventSnippet(currency),
       language: "html",
-      verify:
-        "Place one real test order. The event should appear in Ads Manager, once, with the correct amount. Check the amount especially: if a 25.99 order shows as 25.99 rather than 2599 somewhere, the scaling is wrong.",
+      verify: viaGtm
+        ? "Place one real test order with GTM Preview open. Confirm the tag fires exactly once, and read the amount it sent — a 25.99 order must send 2599. Then confirm it appears once in Ads Manager. Firing twice on a reloaded confirmation page is the usual fault, and the order-ID guard in the code above is what prevents it."
+        : "Place one real test order. The event should appear in Ads Manager, once, with the correct amount. Check the amount especially: if a 25.99 order shows as 25.99 rather than 2599 somewhere, the scaling is wrong.",
       failsSilentlyWhen:
         "The amount is sent as a decimal instead of minor units. Nothing errors. Revenue reads a hundred times too low, every campaign looks unprofitable, and the recommendation engine tells you to cut bids that were fine.",
       blocking: true,
@@ -350,6 +417,26 @@ export function attributionPlan(input: AttributionInput = {}): AttributionPlan {
       blocking: false,
       source: `${CONVERSIONS_API_ENDPOINT.source}`,
     },
+    ...(viaGtm
+      ? [
+          {
+            id: "gtm_publish",
+            title: "Publish the container",
+            surface: "site_head" as const,
+            whereToPaste:
+              'GTM → Submit → Publish. Name the version something you will recognise, e.g. "ChatGPT Ads measurement v1".',
+            why: "Nothing above is live until the container version is published. Preview mode only affects your own browser.",
+            code: null,
+            language: null,
+            verify:
+              "Open the site in a normal window — not Preview, not incognito with Preview — and confirm the pixel cookie appears. If it only works in Preview, the version is not published.",
+            failsSilentlyWhen:
+              "Everything is verified in Preview and then left unpublished. The setup looks complete, the reporting stays empty, and the cause is invisible for weeks.",
+            blocking: true,
+            source: "Google Tag Manager version publishing.",
+          },
+        ]
+      : []),
     {
       id: "campaign_event",
       title: "Point the campaign at the event",
