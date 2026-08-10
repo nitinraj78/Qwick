@@ -252,6 +252,132 @@ export const CONVERSION_CAMPAIGN_REQUIREMENTS = fact(
   `${DOCS}/conversion-optimized-campaigns — exactly one active standard conversion event setting; custom events cannot be used; billing_event_type must be "click"`,
 );
 
+/**
+ * The measurement pixel loader. Checked against the published snippet rather
+ * than reconstructed, because a wrong SDK URL fails silently: the page loads,
+ * nothing errors, and no conversion is ever recorded.
+ */
+export const PIXEL_SDK_URL = fact(
+  "https://bzrcdn.openai.com/sdk/oaiq.min.js",
+  "official_docs",
+  `${DOCS}/measurement-pixel — install snippet`,
+);
+
+/** Global the loader installs. Events are queued through it. */
+export const PIXEL_GLOBAL = fact(
+  "oaiq",
+  "official_docs",
+  `${DOCS}/measurement-pixel — oaiq("init", { pixelId }) and oaiq("measure", ...)`,
+);
+
+/**
+ * Standard events. Only these can be an optimisation goal — a custom event
+ * cannot, so a conversion campaign built on one will not optimise.
+ */
+export const STANDARD_CONVERSION_EVENTS = fact(
+  [
+    "page_viewed",
+    "contents_viewed",
+    "items_added",
+    "checkout_started",
+    "order_created",
+    "lead_created",
+    "registration_completed",
+    "appointment_scheduled",
+    "subscription_created",
+    "trial_started",
+  ] as const,
+  "official_docs",
+  `${DOCS}/measurement-pixel — supported event names; "custom" exists but cannot be an oCPC goal`,
+);
+
+/** The event that means a sale. */
+export const PURCHASE_EVENT = fact(
+  "order_created",
+  "official_docs",
+  `${DOCS}/measurement-pixel — standard event list`,
+);
+
+/**
+ * Money in events is an INTEGER in the currency's minor unit — the published
+ * example sends 2599 for USD 25.99. Sending 25.99 would under-report revenue
+ * by a factor of a hundred and quietly make every campaign look unprofitable.
+ */
+export const EVENT_AMOUNT_IS_MINOR_UNITS = fact(
+  true,
+  "official_docs",
+  `${DOCS}/ads/conversions-api — example body: "amount": 2599 with "currency": "USD"`,
+);
+
+export const CONVERSIONS_API_ENDPOINT = fact(
+  "https://bzr.openai.com/v1/events?pid=<PIXEL-ID>",
+  "official_docs",
+  `${DOCS}/conversions-api — POST, Authorization: Bearer <API-KEY>`,
+);
+
+/**
+ * Deduplication between the browser pixel and the server. The same string
+ * must be the pixel's `event_id` and the API's `id`, or every order that
+ * fires both paths is counted twice and every cost-per-order looks half what
+ * it is.
+ */
+export const EVENT_DEDUPLICATION_KEY = fact(
+  { pixel: "event_id", api: "id" },
+  "official_docs",
+  `${DOCS}/conversions-api — "reuse the same value as the API id and pixel event_id"`,
+);
+
+/**
+ * How a sale is tied back to an ad. The pixel reads `oppref` from the landing
+ * URL and stores it in a first-party cookie; server-side events must carry it
+ * explicitly because the API captures nothing on its own.
+ */
+export const ATTRIBUTION_IDENTIFIERS = fact(
+  {
+    urlParam: "oppref",
+    pixelCookie: "__oppref",
+    browserCookie: "__obref",
+    apiEventField: "oppref",
+    apiUserField: "obref",
+  },
+  "official_docs",
+  `${DOCS}/measurement-pixel and ${DOCS}/conversions-api — oppref from the landing URL, obref from the __obref cookie`,
+);
+
+/**
+ * Server-side user data is HASHED. Raw email or phone must never be sent —
+ * to OpenAI or to an LLM (Master Instructions §15).
+ */
+export const CAPI_USER_FIELDS_ARE_HASHED = fact(
+  { email: "email_sha256", externalId: "external_id_sha256", algorithm: "sha256-lowercase-hex" },
+  "official_docs",
+  `${DOCS}/conversions-api — user.email_sha256, 64-char lowercase hex`,
+);
+
+/** Events older than this are rejected, so a backfill has a hard horizon. */
+export const CAPI_TIMESTAMP_WINDOW = fact(
+  { maxAgeDays: 7, maxFutureMinutes: 10 },
+  "official_docs",
+  `${DOCS}/conversions-api — timestamp_ms must be within 7 days and at most 10 minutes ahead`,
+);
+
+/** Lets a payload be checked without recording anything. */
+export const CAPI_VALIDATE_ONLY = fact(
+  "validate_only",
+  "official_docs",
+  `${DOCS}/conversions-api — boolean top-level field`,
+);
+
+/**
+ * Attribution windows are NOT published. Any click-to-order window Qwick uses
+ * for its own reconciliation is its own assumption and must say so.
+ */
+export const ATTRIBUTION_WINDOW_NOT_PUBLISHED = fact(
+  true,
+  "official_docs",
+  `${DOCS}/conversion-optimized-campaigns — no attribution window stated`,
+);
+
 /* ------------------------------------------------------------------ *
  * Product feeds
  * ------------------------------------------------------------------ */

@@ -10,6 +10,7 @@ import {
 } from "@/lib/results/diagnose";
 import { changesCsv, reviseAdGroupCsv, whatCanBeProduced } from "@/lib/results/revise";
 import { optimize } from "@/lib/results/optimize";
+import { SalesAttribution } from "./SalesAttribution";
 import { microsToDecimalString } from "@/lib/platform/openai-ads-facts";
 import { Panel } from "./primitives";
 import type { Measured } from "@/lib/report/evidence-gate";
@@ -627,6 +628,13 @@ export function ResultsImport() {
                 })}
               </div>
             </div>
+
+            <SalesAttribution
+              platformConversions={report.entities.map((e) => ({
+                externalAdGroupId: e.entity.level === "ad_group" ? e.entity.id : null,
+                conversions: e.conversionsUnmeasured ? 0 : e.conversions,
+              }))}
+            />
 
             <div>
               <h3 className="font-display text-base font-semibold">The numbers behind it</h3>

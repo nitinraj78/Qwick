@@ -58,3 +58,20 @@ Two traps this file already accounts for:
   back uppercase whatever the source says. Compare case-insensitively.
 - Assertions must be checked against a deliberate break. Each one here was
   confirmed to fail when the behaviour it names is removed.
+
+## sales-attribution.py — browser evidence for the attribution screen
+
+```
+npx vite --config tests/e2e/harness/vite.config.ts --port 5199 --strictPort &
+python3 tests/e2e/sales-attribution.py
+```
+
+The harness picks a component from `?c=` — `?c=attribution` mounts
+`SalesAttribution`, anything else mounts `ResultsImport`.
+
+24 assertions, and the ones that matter are the security and arithmetic ones:
+the API key is never in browser code, the email is hashed before it is sent,
+the amount is minor units, and the two conversion sources are shown side by
+side rather than summed. The harness feeds deliberately mismatched platform
+counts so both reconciliation diagnoses are exercised — agreement is the
+uninteresting case and would hide a broken branch.
