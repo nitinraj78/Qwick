@@ -111,13 +111,22 @@ describe("the ad-group file", () => {
 describe("the pack", () => {
   const pack = buildPack(packInput());
 
-  it("puts measurement first, because nothing else means anything without it", () => {
+  it("leads with the plan and the upload file, and demotes the change list", () => {
     expect(pack.files.map((f) => f.name)).toEqual([
       "README.txt",
       "1-measurement-setup.txt",
-      "2-ad-groups-v1.csv",
-      "3-changes.csv",
+      "2-campaign-plan-v1.csv",
+      "3-ad-groups-v1.csv",
+      "4-changes-by-hand.csv",
     ]);
+  });
+
+  it("shows the next campaign in the format the client already reads", () => {
+    const plan = pack.files.find((f) => f.name === "2-campaign-plan-v1.csv")!.content;
+    expect(plan).toMatch(/Qwick campaign plan — version 1/);
+    expect(plan).toMatch(/What changed since the previous version/);
+    expect(plan).toMatch(/Bids in this version/);
+    expect(plan).toMatch(/Nothing has been uploaded or activated/);
   });
 
   it("carries the measurement setup inside the download, not just on a screen", () => {

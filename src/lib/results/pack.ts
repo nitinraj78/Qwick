@@ -10,10 +10,11 @@
  *
  * So the pack contains, in the order they are done:
  *
- *   1-measurement-setup.txt   what to install, where, and how to prove it
- *   2-ad-groups-v{n}.csv      the six-column template, upload-shaped
- *   3-changes.csv             everything that is not a field in that template
- *   README.txt                upload order, and what is verified vs assumed
+ *   README.txt                  upload order, and what is verified vs assumed
+ *   1-measurement-setup.txt     what to install, where, and how to prove it
+ *   2-campaign-plan-v{n}.csv    the next campaign, in the format already read
+ *   3-ad-groups-v{n}.csv        the six-column template, upload-shaped
+ *   4-changes-by-hand.csv       the fields no upload template carries
  *
  * The ad-group CSV is the only file here Qwick will call upload-shaped, and
  * only because that template came from the account itself. Everything else is
@@ -32,12 +33,15 @@ import { bidForAdGroupRow, type OptimizationPlan } from "./optimize";
 import { changesCsv } from "./revise";
 import type { DiagnosisReport } from "./diagnose";
 import { zip, type ZipEntry } from "@/lib/export/zip";
+import { nextCampaignPlanCsv, type AdCopyDraft, type PriorAdGroup } from "./next-campaign";
 
 export type AdGroupSeed = {
   /** Blank for a new group. Preserved for an existing one. */
   externalAdGroupId: string;
   adGroupName: string;
   hints: string[];
+  /** What it is bid at today, when an Export for edit supplied it. */
+  currentBidMicros?: number | null;
 };
 
 export type PackBuild = {
@@ -59,6 +63,12 @@ export type PackInput = {
   adGroups: readonly AdGroupSeed[];
   attribution?: AttributionInput | undefined;
   currency?: string | undefined;
+  /** Shown in the plan so the client reads a familiar document. */
+  business?: string | undefined;
+  website?: string | undefined;
+  objective?: string | undefined;
+  budgetMicros?: number | null | undefined;
+  adCopy?: readonly AdCopyDraft[] | undefined;
 };
 
 /**
@@ -167,12 +177,16 @@ function readme(input: PackInput, adGroupWarnings: string[], rowCount: number): 
     "1. 1-measurement-setup.txt — install and verify tracking. Do this before",
     "   spending anything further. Nothing else in this pack can be judged",
     "   without it.",
-    "2. 2-ad-groups-v" + input.version + ".csv — upload into ChatGPT Ads Manager.",
+    "2. 2-campaign-plan-v" + input.version + ".csv — read this. It is the same",
+    "   plan you had before launch, one version later, with a section showing",
+    "   exactly what changed since the last version and which measurement",
+    "   caused each change.",
+    "3. 3-ad-groups-v" + input.version + ".csv — upload into ChatGPT Ads Manager.",
     "   This is the only file here shaped for upload, and only because the",
-    "   template came from your own account.",
-    "3. 3-changes.csv — everything that is NOT a field in that template. These",
-    "   are done by hand in Ads Manager. The last two columns are blank on",
-    "   purpose: they are your approval record.",
+    "   template came from your own account. It applies the plan above.",
+    "4. 4-changes-by-hand.csv — everything that is NOT a field in that template.",
+    "   Done by hand in Ads Manager. The last two columns are blank on purpose:",
+    "   they are your approval record.",
     "",
     "WHAT IS VERIFIED, AND WHAT IS NOT",
     "",
@@ -218,11 +232,34 @@ export function buildPack(input: PackInput): PackBuild {
   const { csv, warnings } = adGroupCsv(input);
   const rowCount = Math.max(0, parseCsvWithHeader(csv).records.length);
 
+  const planCsv = nextCampaignPlanCsv({
+    version: input.version,
+    business: input.business ?? input.campaignName,
+    website: input.website ?? "",
+    currency: input.currency ?? "USD",
+    objective: input.objective ?? "Clicks",
+    budgetMicros: input.budgetMicros ?? null,
+    externalCampaignId: input.externalCampaignId,
+    campaignName: input.campaignName,
+    report: input.report,
+    plan: input.plan,
+    adGroups: input.adGroups.map<PriorAdGroup>((g) => ({
+      ...g,
+      currentBidMicros: g.currentBidMicros ?? null,
+    })),
+    adCopy: input.adCopy,
+  });
+
   const files: ZipEntry[] = [
     { name: "README.txt", content: readme(input, warnings, rowCount) },
     { name: "1-measurement-setup.txt", content: measurementText(input) },
-    { name: `2-ad-groups-v${input.version}.csv`, content: csv },
-    { name: "3-changes.csv", content: changesCsv(input.report) },
+    // The two files the client already knows how to read, one version later.
+    { name: `2-campaign-plan-v${input.version}.csv`, content: planCsv },
+    { name: `3-ad-groups-v${input.version}.csv`, content: csv },
+    // Demoted: the fields no upload template carries. A supporting file, which
+    // is what it always was -- leading with it told the client what Qwick had
+    // decided without showing them the campaign that decision produces.
+    { name: "4-changes-by-hand.csv", content: changesCsv(input.report) },
   ];
 
   return {
