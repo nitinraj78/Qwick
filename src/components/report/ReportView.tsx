@@ -5,6 +5,7 @@ import { UNMEASURABLE } from "@/lib/report/evidence-gate";
 import { AdSimulator } from "./AdSimulator";
 import { CampaignPlanner } from "./CampaignPlanner";
 import { ResultsImport } from "./ResultsImport";
+import { adGroupSeedsFromReport } from "@/lib/results/pack";
 
 // Locale-independent grouping so SSR and client markup always match.
 function groupNumber(n: number) {
@@ -563,7 +564,9 @@ export function ReportView({ report }: { report: PartialReport }) {
         </div>
       ) : null}
 
-      {screen === "results" ? <ResultsImport /> : null}
+      {screen === "results" ? (
+        <ResultsImport report={report} adGroups={adGroupSeedsFromReport(report)} />
+      ) : null}
     </div>
   );
 }

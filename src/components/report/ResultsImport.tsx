@@ -16,6 +16,7 @@ import { microsToDecimalString } from "@/lib/platform/openai-ads-facts";
 import { parseCsvWithHeader } from "@/lib/export/csv";
 import { Panel } from "./primitives";
 import type { Measured } from "@/lib/report/evidence-gate";
+import type { PartialReport } from "@/lib/report-types";
 
 /**
  * "Did it work" — the screen that gives the product a memory.
@@ -175,7 +176,10 @@ function download(name: string, body: string) {
 const button =
   "rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90";
 
-export function ResultsImport({ adGroups }: { adGroups?: readonly AdGroupSeed[] } = {}) {
+export function ResultsImport({
+  adGroups,
+  report: source,
+}: { adGroups?: readonly AdGroupSeed[]; report?: PartialReport } = {}) {
   const [file, setFile] = useState<{ name: string; text: string } | null>(null);
   const [forEdit, setForEdit] = useState<{ name: string; text: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -247,10 +251,20 @@ export function ResultsImport({ adGroups }: { adGroups?: readonly AdGroupSeed[] 
       externalCampaignId: campaignId,
       campaignName: first?.observedName ?? "Campaign",
       adGroups: seeds,
-      attribution: {},
+      attribution: { landingUrl: source?.url ?? undefined },
       currency: "USD",
+      business: source?.business?.companyName ?? undefined,
+      website: source?.url ?? undefined,
+      objective: "Clicks",
+      adCopy: (source?.adSimulations ?? []).map((s) => ({
+        prompt: s.query,
+        title: s.ad.headline,
+        body: s.ad.body,
+        cta: s.ad.cta,
+        destination: s.ad.landingPage,
+      })),
     });
-  }, [report, plan, parsed, forEdit, adGroups, version]);
+  }, [report, plan, parsed, forEdit, adGroups, version, source]);
 
   const revision = useMemo(
     () => (report && forEdit ? reviseAdGroupCsv(forEdit.text, report, plan ?? undefined) : null),

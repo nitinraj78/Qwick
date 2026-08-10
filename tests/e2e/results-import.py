@@ -23,6 +23,8 @@ import tempfile
 
 from playwright.sync_api import sync_playwright
 
+import utils.transport
+import utils.session
 URL = os.environ.get("HARNESS_URL", "http://localhost:5199/")
 
 TINY = (
@@ -158,6 +160,8 @@ def main():
         t = text(page)
         check("offers a deployment pack, not just a change list",
               "download deployment pack v1" in t)
+        check("does not claim there are no ad groups to write",
+              "no ad groups to write" not in t)
         check("says the pack carries the measurement setup",
               "measurement setup to install first" in t)
         check("shows a before/after diff", "4.00" in t)

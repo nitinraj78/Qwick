@@ -15,8 +15,28 @@ import { createRoot } from "react-dom/client";
 import "../../../src/styles.css";
 import { ResultsImport } from "../../../src/components/report/ResultsImport";
 import { SalesAttribution } from "../../../src/components/report/SalesAttribution";
+import { adGroupSeedsFromReport } from "../../../src/lib/results/pack";
 
 const which = new URLSearchParams(window.location.search).get("c") ?? "results";
+
+/**
+ * A report stub carrying only what the results screen reads: the context
+ * hints Qwick's own research produced. The screen used to say "No ad groups
+ * to write" on an account that had a full opportunity map one screen away,
+ * so the rig now proves the ad groups reach it.
+ */
+const REPORT = {
+  url: "https://www.dermasuri.com/",
+  business: { companyName: "Dermasuri" },
+  adsReadiness: {
+    contextHints: [
+      { hint: "how do i prep skin for streak-free self tanner", audience: "Self-Tanning Enthusiasts", strength: 4 },
+      { hint: "where can i buy a keratosis mitt", audience: "Ready to buy", strength: 5 },
+      { hint: "exfoliating mitt vs scrub", audience: "Sustainable Beauty Shoppers", strength: 3 },
+    ],
+  },
+  adSimulations: [],
+} as never;
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
@@ -32,7 +52,7 @@ createRoot(document.getElementById("root")!).render(
           ]}
         />
       ) : (
-        <ResultsImport />
+        <ResultsImport report={REPORT} adGroups={adGroupSeedsFromReport(REPORT)} />
       )}
     </main>
   </StrictMode>,

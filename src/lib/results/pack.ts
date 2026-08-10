@@ -34,6 +34,8 @@ import { changesCsv } from "./revise";
 import type { DiagnosisReport } from "./diagnose";
 import { zip, type ZipEntry } from "@/lib/export/zip";
 import { nextCampaignPlanCsv, type AdCopyDraft, type PriorAdGroup } from "./next-campaign";
+import { adGroupName, inferPurposeFromHint } from "@/lib/campaign/naming";
+import type { PartialReport } from "@/lib/report-types";
 
 export type AdGroupSeed = {
   /** Blank for a new group. Preserved for an existing one. */
@@ -269,4 +271,31 @@ export function buildPack(input: PackInput): PackBuild {
     problems,
     warnings,
   };
+}
+
+/**
+ * Ad groups from the research Qwick already did.
+ *
+ * The results screen was shipping "No ad groups to write" on an account that
+ * had a full opportunity map sitting one screen away. From the client's side
+ * that reads as the product forgetting its own work: they uploaded a campaign
+ * export, which of course only describes the campaign, and were told to go
+ * find ad groups Qwick itself had produced.
+ *
+ * These are the same groups the pre-launch pack was built from — the same
+ * names, the same hints, the client's own approved research — so the file
+ * after results is the file before results with new bids. Nothing is invented
+ * here: a group exists only where a real context hint exists.
+ */
+export function adGroupSeedsFromReport(report: PartialReport): AdGroupSeed[] {
+  const hints = report.adsReadiness?.contextHints ?? [];
+  return hints.map((h) => ({
+    externalAdGroupId: "",
+    adGroupName: adGroupName({
+      purpose: inferPurposeFromHint(h.hint) ?? "Research",
+      shopperJob: h.audience || h.hint,
+    }),
+    hints: [h.hint],
+    currentBidMicros: null,
+  }));
 }
